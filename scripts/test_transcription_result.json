@@ -1,0 +1,44 @@
+[
+  {
+    "word": " Welcome",
+    "start": 0.0,
+    "end": 0.52,
+    "probability": 0.95
+  },
+  {
+    "word": " to",
+    "start": 0.52,
+    "end": 0.76,
+    "probability": 0.99
+  },
+  {
+    "word": " Clip",
+    "start": 0.76,
+    "end": 0.98,
+    "probability": 0.71
+  },
+  {
+    "word": " Caption",
+    "start": 0.98,
+    "end": 1.42,
+    "probability": 0.71
+  },
+  {
+    "word": " AI",
+    "start": 1.42,
+    "end": 1.66,
+    "probability": 0.72
+  },
+  {
+    "word": " Video",
+    "start": 1.66,
+    "end": 1.94,
+    "probability": 0.53
+  },
+  {
+    "word": " Editor.",
+    "start": 1.94,
+    "end": 2.3,
+    "probability": 0.97
+  }
+]

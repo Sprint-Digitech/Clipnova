@@ -1,0 +1,91 @@
+datasource db {
+  provider = "sqlite" // Can be switched to "postgresql" via scripts/switch-db.js or when DATABASE_URL is postgresql://
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String?
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  projects     Project[]
+}
+
+model Project {
+  id           String           @id @default(cuid())
+  userId       String
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String           @default("Untitled Video")
+  aspectRatio  String           @default("9:16") // "9:16" | "16:9" | "1:1"
+  fps          Int              @default(30)
+  duration     Float            @default(0.0)
+  videoWidth   Int              @default(1080)
+  videoHeight  Int              @default(1920)
+  sourceVideo  String?
+  thumbnailUrl String?
+  editorState  String?          // Serialized editor state
+  status       String           @default("DRAFT") // DRAFT, TRANSCRIBING, READY, RENDERING, COMPLETED, ERROR
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  
+  captions     CaptionSegment[]
+  audioTracks  AudioTrack[]
+  jobs         Job[]
+
+  @@index([userId])
+}
+
+model CaptionSegment {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  index      Int
+  startTime  Float
+  endTime    Float
+  text       String
+  enabled    Boolean  @default(true)
+  wordsJson  String   // JSON string of word array: [{ id, word, start, end, probability, enabled }]
+  styleId    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([projectId, startTime])
+}
+
+model AudioTrack {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type       String   // "MUSIC" | "SFX"
+  name       String
+  url        String
+  startTime  Float    @default(0.0)
+  duration   Float    @default(0.0)
+  volume     Float    @default(1.0)
+  ducking    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([projectId])
+}
+
+model Job {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type       String   // "TRANSCRIPTION" | "RENDER"
+  status     String   @default("PENDING") // PENDING, PROCESSING, COMPLETED, FAILED, CANCELLED
+  progress   Int      @default(0) // 0 to 100
+  error      String?
+  outputPath String?
+  payload    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([projectId, type])
+}

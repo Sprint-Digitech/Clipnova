@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Testing & Coverage
+coverage/
+
+# Next.js build output
+.next/
+out/
+build/
+dist/
+
+# Environment Variables
+.env*.local
+
+# Temporary files
+temp/
+*.temp.*
+*.log
+
+# Uploads & Exports (keep directory, ignore heavy binaries)
+public/uploads/*
+!public/uploads/.gitkeep
+public/exports/*
+!public/exports/.gitkeep
+
+# SQLite database
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+
+# OS Files
+.DS_Store
+Thumbs.db
