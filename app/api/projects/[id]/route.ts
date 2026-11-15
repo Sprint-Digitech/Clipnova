@@ -70,14 +70,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const body = await req.json();
     const updateData: any = {};
 
-    if (body.title !== undefined) updateData.title = String(body.title).trim();
-    if (body.aspectRatio !== undefined) updateData.aspectRatio = body.aspectRatio;
+    if (body.title !== undefined) updateData.title = String(body.title).trim() || "Untitled Project";
+    if (body.aspectRatio !== undefined && ["9:16", "16:9", "1:1"].includes(body.aspectRatio)) {
+      updateData.aspectRatio = body.aspectRatio;
+    }
     if (body.editorState !== undefined) {
       updateData.editorState = typeof body.editorState === "string" 
         ? body.editorState 
         : JSON.stringify(body.editorState);
     }
-    if (body.status !== undefined) updateData.status = body.status;
 
     const updated = await prisma.project.update({
       where: { id },
@@ -112,14 +113,16 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    // Clean up local files if present
-    if (project.sourceVideo) {
-      const filename = project.sourceVideo.replace(/^\/uploads\//, "");
-      await StorageService.deleteFile(StorageService.getUploadPath(filename));
-    }
-    if (project.thumbnailUrl) {
-      const filename = project.thumbnailUrl.replace(/^\/uploads\//, "");
-      await StorageService.deleteFile(StorageService.getUploadPath(filename));
+    // Clean up local media (source, thumbnail and rendered exports)
+    const jobs = await prisma.job.findMany({
+      where: { projectId: id, outputPath: { not: null } },
+      select: { outputPath: true },
+    });
+    const files = [project.sourceVideo, project.thumbnailUrl, ...jobs.map((j) => j.outputPath)]
+      .map((url) => StorageService.resolvePublicUrl(url))
+      .filter((p): p is string => Boolean(p));
+    for (const filePath of files) {
+      await StorageService.deleteFile(filePath);
     }
 
     await prisma.project.delete({

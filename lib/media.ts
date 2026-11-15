@@ -18,6 +18,13 @@ export interface VideoMetadata {
   bitrate?: number;
 }
 
+function getRotation(stream: any): number {
+  const sideData = (stream.side_data_list || []).find((d: any) => d.rotation !== undefined);
+  if (sideData) return Number(sideData.rotation) || 0;
+  if (stream.tags?.rotate) return Number(stream.tags.rotate) || 0;
+  return 0;
+}
+
 export const MediaService = {
   /**
    * Probe media details using ffprobe.
@@ -41,8 +48,15 @@ export const MediaService = {
       throw new Error("No video stream found in uploaded file.");
     }
 
-    const width = parseInt(videoStream.width || "1080", 10);
-    const height = parseInt(videoStream.height || "1920", 10);
+    let width = parseInt(videoStream.width || "1080", 10);
+    let height = parseInt(videoStream.height || "1920", 10);
+
+    // Phone recordings are often stored landscape with a rotation flag; ffmpeg and
+    // browsers auto-rotate on playback, so report the displayed dimensions.
+    const rotation = getRotation(videoStream);
+    if (Math.abs(rotation) % 180 === 90) {
+      [width, height] = [height, width];
+    }
     const duration = parseFloat(data.format?.duration || videoStream.duration || "0");
 
     // Calculate fps
@@ -104,6 +118,31 @@ export const MediaService = {
       ];
       await execFileAsync(FFMPEG_BIN, fallbackArgs);
       return outputThumbPath;
+    }
+  },
+
+  /**
+   * Move the MP4 index (moov atom) to the start of the file without re-encoding,
+   * so browsers can start playing and seek large videos without first fetching
+   * the end of the file. Keeps the original if remuxing fails.
+   */
+  async optimizeForStreaming(videoPath: string): Promise<boolean> {
+    const ext = path.extname(videoPath).toLowerCase();
+    if (ext !== ".mp4" && ext !== ".mov") return false;
+
+    const tempPath = `${videoPath}.faststart${ext}`;
+    try {
+      await execFileAsync(
+        FFMPEG_BIN,
+        ["-y", "-v", "error", "-i", videoPath, "-map", "0", "-c", "copy", "-movflags", "+faststart", tempPath],
+        { maxBuffer: 10 * 1024 * 1024 }
+      );
+      await fs.rename(tempPath, videoPath);
+      return true;
+    } catch (error) {
+      console.warn("Faststart remux skipped:", error);
+      await fs.unlink(tempPath).catch(() => {});
+      return false;
     }
   },
 

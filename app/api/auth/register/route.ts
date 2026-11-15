@@ -4,9 +4,9 @@ import { hashPassword, signToken, AUTH_COOKIE_NAME } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password, name } = await req.json();
+    const { email, password, name } = await req.json().catch(() => ({}));
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
       return NextResponse.json({ error: "Email and password are required." }, { status: 400 });
     }
 
@@ -15,6 +15,9 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
+    }
 
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
@@ -29,7 +32,7 @@ export async function POST(req: NextRequest) {
     const user = await prisma.user.create({
       data: {
         email: normalizedEmail,
-        name: name ? name.trim() : null,
+        name: typeof name === "string" && name.trim() ? name.trim() : null,
         passwordHash,
       },
     });

@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --background: #0B0F17;
-  --foreground: #F8FAFC;
+  --background: #08090B;
+  --foreground: #F5F3EF;
 }
 
 body {
@@ -21,19 +21,29 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0F17;
+  background: #08090B;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232F46;
+  background: #26272D;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #324362;
+  background: #4D3C00;
 }
 
 /* Slider and interactive styling */
 input[type="range"] {
-  accent-color: #00F5D4;
+  accent-color: #FFC900;
+}
+
+::selection {
+  background: rgba(255, 201, 0, 0.3);
+  color: #F5F3EF;
+}
+
+/* Native form controls (color pickers, selects) follow the dark theme */
+:root {
+  color-scheme: dark;
 }

@@ -52,6 +52,7 @@ model CaptionSegment {
   enabled    Boolean  @default(true)
   wordsJson  String   // JSON string of word array: [{ id, word, start, end, probability, enabled }]
   styleId    String?
+  styleOverrides String? // JSON string of per-segment CaptionStyle overrides
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 

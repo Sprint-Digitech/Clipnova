@@ -1,5 +1,8 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Brand palette: Midnight Black #08090B, Pure White #F5F3EF, Vibrant Golden Yellow #FFC900.
+ */
 const config: Config = {
   content: [
     "./pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,29 +12,40 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "#0B0F17",
-        surface: {
-          50: "#1E2738",
-          100: "#182030",
-          200: "#141A28",
-          300: "#101622",
-          DEFAULT: "#101622",
+        // Midnight Black surfaces, darkest (page) to lightest (raised cards)
+        ink: {
+          DEFAULT: "#08090B",
+          950: "#08090B",
+          900: "#0E0F12",
+          800: "#141519",
+          700: "#1B1C21",
+          600: "#26272D",
+          500: "#34353C",
         },
-        border: {
-          subtle: "#1B2436",
-          DEFAULT: "#232F46",
-          strong: "#324362",
+        // Pure White text
+        paper: {
+          DEFAULT: "#F5F3EF",
+          muted: "#CFCBC2",
         },
+        // Vibrant Golden Yellow accent (400 is the brand colour)
+        gold: {
+          50: "#FFFAE5",
+          100: "#FFF3BF",
+          200: "#FFE680",
+          300: "#FFD633",
+          400: "#FFC900",
+          500: "#E6B500",
+          600: "#B38D00",
+          700: "#806500",
+          800: "#4D3C00",
+          900: "#332800",
+          950: "#1A1400",
+        },
+        background: "#08090B",
         primary: {
-          DEFAULT: "#00F5D4",
-          hover: "#00DBBD",
-          foreground: "#05131A",
-        },
-        accent: {
-          cyan: "#00F5D4",
-          teal: "#06B6D4",
-          yellow: "#FACC15",
-          purple: "#A855F7",
+          DEFAULT: "#FFC900",
+          hover: "#FFD633",
+          foreground: "#08090B",
         },
       },
       fontFamily: {
@@ -40,8 +54,8 @@ const config: Config = {
         impact: ["Bebas Neue", "Anton", "sans-serif"],
       },
       boxShadow: {
-        glow: "0 0 20px -5px rgba(0, 245, 212, 0.4)",
-        card: "0 4px 20px -2px rgba(0, 0, 0, 0.5)",
+        glow: "0 0 20px -6px rgba(255, 201, 0, 0.45)",
+        card: "0 4px 20px -2px rgba(0, 0, 0, 0.6)",
       },
     },
   },

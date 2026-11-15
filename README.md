@@ -8,13 +8,14 @@ An open-source, self-hosted web-based AI video editor inspired by **ClipCaption*
 
 1. **User Authentication & Studio Dashboard**:
    - Secure account registration, bcrypt password hashing, and HttpOnly session cookies.
-   - Project management: create projects with custom aspect ratios (`9:16`, `16:9`, `1:1`), duplicate, rename, and delete with automatic media cleanup.
+   - Project management: create and delete projects with automatic media cleanup (source video, thumbnail and rendered exports). The aspect ratio (`9:16`, `16:9`, `1:1`) is detected from the uploaded video.
 2. **Video Upload & Analysis**:
    - Up to 500MB video uploads with MIME validation and path-traversal security.
    - Automatic metadata extraction (`ffprobe`) for resolution, frame rate, duration, and audio detection.
    - High-quality video poster thumbnail extraction (`ffmpeg`).
 3. **Local AI Speech Recognition**:
-   - Powered by open-source `faster-whisper` (CTranslate2 Whisper).
+   - Powered by open-source `faster-whisper` (CTranslate2 Whisper) with the `large-v3-turbo` model, which handles Hindi, English and mixed Hinglish speech.
+   - Optional "Show in English letters" mode writes Hindi/Marathi words in Roman script (e.g. `कितने दिन बाद` → `kitne din baad`) while keeping English words as spoken.
    - Generates high-precision word-level timestamps (`start`, `end`, `probability`).
    - Automatic sentence and pause-based segment grouping with customizable target words per line (default: 4 words/line).
 4. **Interactive Word-Level Subtitle Editor**:
@@ -90,7 +91,13 @@ npm install
 ### 2. Install Python Dependencies
 ```bash
 python -m pip install faster-whisper ctranslate2 numpy
+# NVIDIA GPU acceleration (optional, recommended): CUDA 12 cuBLAS + cuDNN 9
+python -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 ```
+
+Transcription uses Whisper **large-v3-turbo** by default (about 1.6 GB, downloaded on first use into the Hugging Face cache). It runs on the GPU when available (int8/float16, fits in 4 GB VRAM) and falls back to the CPU automatically. Optional environment variables:
+- `WHISPER_MODEL` – e.g. `small` for faster but less accurate transcription
+- `WHISPER_DEVICE` – `auto` (default), `cuda` or `cpu`
 
 ### 3. Configure Database
 By default, the application is pre-configured with local zero-setup SQLite (`file:./dev.db` in `prisma/dev.db`).
@@ -151,5 +158,5 @@ The project includes automated verification test scripts:
 ## Limitations & Future Enhancements
 
 - **Subject Depth Matting**: Real-time canvas preview displays 3D layered text. For production video matting behind human subjects, an optional local open-source `rembg` / `RVM` (Robust Video Matting) model can be toggled in the worker pipeline.
-- **Hardware Acceleration**: Currently runs on CPU with high-speed `int8` quantization. On machines with NVIDIA GPUs, setting `device="cuda"` in `worker/transcribe.py` accelerates transcription up to 10x.
-- **Object Storage**: Media files are stored in `public/uploads/` and `public/exports/`. The `StorageService` abstraction in `lib/storage.ts` can be mapped directly to MinIO / AWS S3 buckets in containerized clusters.
+- **Hardware Acceleration**: Transcription automatically uses an NVIDIA GPU when the CUDA pip packages above are installed (a 43 s clip transcribes in about 15 s on a GTX 1650, versus about 90 s on a 6-core CPU).
+- **Object Storage**: Media files are stored in `public/uploads/` and `public/exports/` and are served to their owner through `/api/media/*` (rewritten from `/uploads/*` and `/exports/*`), so they also work under `next start`. The `StorageService` abstraction in `lib/storage.ts` can be mapped directly to MinIO / AWS S3 buckets in containerized clusters.

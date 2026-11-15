@@ -33,10 +33,25 @@ export async function POST(req: NextRequest, { params }: Params) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { modelSize = "tiny", wordsPerLine = 4 } = body;
+    const {
+      modelSize = "auto",
+      wordsPerLine = 4,
+      language = null,
+      showInEnglishLetters = false,
+    } = body;
+
+    // "auto" lets the worker pick its default (large-v3-turbo, GPU when available)
+    const allowedModels = ["auto", "tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"];
+    const safeLanguage =
+      typeof language === "string" && /^[a-z]{2,3}$/.test(language) ? language : null;
 
     // Start background transcription job
-    const jobId = await JobService.startTranscription(id, { modelSize, wordsPerLine });
+    const jobId = await JobService.startTranscription(id, {
+      modelSize: allowedModels.includes(modelSize) ? modelSize : "auto",
+      wordsPerLine: Math.min(8, Math.max(1, parseInt(wordsPerLine, 10) || 4)),
+      language: safeLanguage,
+      showInEnglishLetters: showInEnglishLetters === true,
+    });
 
     return NextResponse.json({
       success: true,

@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     const project = await prisma.project.create({
       data: {
         userId: session.userId,
-        title: title.trim() || "Untitled Project",
+        title: String(title).trim() || "Untitled Project",
         aspectRatio: ["9:16", "16:9", "1:1"].includes(aspectRatio) ? aspectRatio : "9:16",
         status: "DRAFT",
       },

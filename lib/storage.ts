@@ -42,7 +42,7 @@ export function sanitizeFilename(originalName: string): string {
 
 export function validateSafePath(baseDir: string, filePath: string): boolean {
   const resolved = path.resolve(baseDir, filePath);
-  return resolved.startsWith(baseDir);
+  return resolved === baseDir || resolved.startsWith(baseDir + path.sep);
 }
 
 export interface StoredFile {
@@ -98,6 +98,17 @@ export const StorageService = {
   getExportPath(filename: string): string {
     const fullPath = path.join(EXPORT_DIR, path.basename(filename));
     return fullPath;
+  },
+
+  /**
+   * Map a public media URL ("/uploads/x.mp4" or "/exports/y.mp4") to its absolute path on disk.
+   */
+  resolvePublicUrl(url: string | null | undefined): string | null {
+    if (!url) return null;
+    const match = url.match(/^\/(uploads|exports)\/([^/\\]+)$/);
+    if (!match) return null;
+    const baseDir = match[1] === "uploads" ? UPLOAD_DIR : EXPORT_DIR;
+    return path.join(baseDir, path.basename(match[2]));
   },
 
   async deleteFile(absolutePath: string): Promise<boolean> {

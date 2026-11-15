@@ -15,10 +15,6 @@ import {
   FileVideo,
   CheckCircle2,
   AlertCircle,
-  ExternalLink,
-  Smartphone,
-  Monitor,
-  Square,
   Search,
 } from "lucide-react";
 
@@ -53,7 +49,7 @@ export default function DashboardPage() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
-  const [newAspectRatio, setNewAspectRatio] = useState<"9:16" | "16:9" | "1:1">("9:16");
+  const [isDragOver, setIsDragOver] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
@@ -101,10 +97,30 @@ export default function DashboardPage() {
       const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
       if (res.ok) {
         setProjects((prev) => prev.filter((p) => p.id !== id));
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || "Failed to delete project. Please try again.");
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Delete error:", err);
+      alert(err.message || "Network error while deleting project.");
     }
+  };
+
+  const ACCEPTED_TYPES = ["video/mp4", "video/quicktime", "video/webm", "video/x-matroska"];
+
+  const selectFile = (file: File) => {
+    if (file.type && !ACCEPTED_TYPES.includes(file.type)) {
+      setModalError("Unsupported file type. Please choose an MP4, MOV, WebM or MKV video.");
+      return;
+    }
+    if (file.size > 500 * 1024 * 1024) {
+      setModalError("The video is larger than 500MB.");
+      return;
+    }
+    setModalError(null);
+    setSelectedFile(file);
+    if (!newTitle) setNewTitle(file.name.replace(/\.[^/.]+$/, ""));
   };
 
   const handleCreateAndUpload = async (e: React.FormEvent) => {
@@ -127,7 +143,6 @@ export default function DashboardPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: newTitle.trim() || selectedFile.name.replace(/\.[^/.]+$/, ""),
-          aspectRatio: newAspectRatio,
         }),
       });
 
@@ -150,7 +165,8 @@ export default function DashboardPage() {
       });
 
       if (!uploadRes.ok) {
-        const errData = await uploadRes.json();
+        const errData = await uploadRes.json().catch(() => ({}));
+        await fetch(`/api/projects/${project.id}`, { method: "DELETE" }).catch(() => {});
         throw new Error(errData.error || "Video upload failed");
       }
 
@@ -180,17 +196,17 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-white">
+    <div className="min-h-screen bg-ink-900 text-paper">
       {/* Navigation Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#0B0F17]/80 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-stone-800/80 bg-ink-900/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 shadow-glow">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gold-500/10 border border-gold-500/30 text-gold-400 shadow-glow">
               <Video className="h-5 w-5" />
             </div>
             <div>
-              <span className="text-lg font-bold tracking-tight text-white flex items-center gap-1.5">
-                ClipCaption <span className="text-xs px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400 font-semibold border border-cyan-500/30">STUDIO</span>
+              <span className="text-lg font-bold tracking-tight text-paper flex items-center gap-1.5">
+                ClipCaption <span className="text-xs px-2 py-0.5 rounded-full bg-gold-500/20 text-gold-400 font-semibold border border-gold-500/30">STUDIO</span>
               </span>
             </div>
           </div>
@@ -198,14 +214,14 @@ export default function DashboardPage() {
           <div className="flex items-center gap-4">
             {user && (
               <div className="flex items-center gap-3">
-                <div className="flex items-center gap-2 rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-300">
-                  <div className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
+                <div className="flex items-center gap-2 rounded-lg bg-stone-900 border border-stone-800 px-3 py-1.5 text-xs text-stone-300">
+                  <div className="h-2 w-2 rounded-full bg-gold-400 animate-pulse" />
                   <span>{user.name || user.email}</span>
                 </div>
                 <button
                   onClick={handleLogout}
                   title="Sign out"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 hover:text-red-400 hover:border-red-500/30 transition-colors"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-800 bg-stone-900 text-stone-400 hover:text-red-400 hover:border-red-500/30 transition-colors"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -220,19 +236,19 @@ export default function DashboardPage() {
         {/* Actions Bar */}
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">Your Projects</h1>
-            <p className="text-sm text-slate-400">Create, transcribe, and edit viral short-form videos</p>
+            <h1 className="text-2xl font-bold tracking-tight text-paper">Your Projects</h1>
+            <p className="text-sm text-stone-400">Create, transcribe, and edit viral short-form videos</p>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-stone-500" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search projects..."
-                className="w-48 sm:w-64 rounded-xl border border-slate-800 bg-[#101622] py-2 pl-9 pr-4 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none transition-colors"
+                className="w-48 sm:w-64 rounded-xl border border-stone-800 bg-ink-800 py-2 pl-9 pr-4 text-sm text-paper placeholder-stone-500 focus:border-gold-500 focus:outline-none transition-colors"
               />
             </div>
             <button
@@ -243,7 +259,7 @@ export default function DashboardPage() {
                 setUploadProgress(0);
                 setIsModalOpen(true);
               }}
-              className="flex items-center gap-2 rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300 transition-all shadow-glow active:scale-[0.98]"
+              className="flex items-center gap-2 rounded-xl bg-gold-400 px-4 py-2.5 text-sm font-semibold text-ink-950 hover:bg-gold-300 transition-all shadow-glow active:scale-[0.98]"
             >
               <Plus className="h-4 w-4" />
               New Project
@@ -255,24 +271,24 @@ export default function DashboardPage() {
         {loading ? (
           <div className="flex h-64 items-center justify-center">
             <div className="flex flex-col items-center gap-3">
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
-              <span className="text-sm text-slate-400">Loading your video projects...</span>
+              <div className="h-8 w-8 animate-spin rounded-full border-2 border-gold-400 border-t-transparent" />
+              <span className="text-sm text-stone-400">Loading your video projects...</span>
             </div>
           </div>
         ) : filteredProjects.length === 0 ? (
           /* Empty state */
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-[#101622]/40 p-12 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 mb-4">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-800 bg-ink-800/40 p-12 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gold-500/10 border border-gold-500/30 text-gold-400 mb-4">
               <FileVideo className="h-8 w-8" />
             </div>
-            <h3 className="text-lg font-semibold text-white">No projects found</h3>
-            <p className="mt-1 max-w-sm text-sm text-slate-400">
+            <h3 className="text-lg font-semibold text-paper">No projects found</h3>
+            <p className="mt-1 max-w-sm text-sm text-stone-400">
               {searchQuery ? "No projects match your search query." : "Upload your first video to generate AI word-level captions and hook openers."}
             </p>
             {!searchQuery && (
               <button
                 onClick={() => setIsModalOpen(true)}
-                className="mt-6 flex items-center gap-2 rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300 transition-all shadow-glow"
+                className="mt-6 flex items-center gap-2 rounded-xl bg-gold-400 px-5 py-2.5 text-sm font-semibold text-ink-950 hover:bg-gold-300 transition-all shadow-glow"
               >
                 <Plus className="h-4 w-4" />
                 Upload First Video
@@ -286,10 +302,10 @@ export default function DashboardPage() {
               <div
                 key={project.id}
                 onClick={() => router.push(`/editor/${project.id}`)}
-                className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#101622] hover:border-cyan-500/50 hover:shadow-glow transition-all duration-300 cursor-pointer"
+                className="group relative flex flex-col overflow-hidden rounded-2xl border border-stone-800 bg-ink-800 hover:border-gold-500/50 hover:shadow-glow transition-all duration-300 cursor-pointer"
               >
                 {/* Thumbnail container */}
-                <div className="relative aspect-[9/16] w-full overflow-hidden bg-slate-950/80">
+                <div className="relative aspect-[9/16] w-full overflow-hidden bg-ink-950/80">
                   {project.thumbnailUrl ? (
                     <img
                       src={project.thumbnailUrl}
@@ -297,20 +313,20 @@ export default function DashboardPage() {
                       className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-slate-900 text-slate-600">
+                    <div className="flex h-full w-full items-center justify-center bg-stone-900 text-stone-600">
                       <FileVideo className="h-12 w-12" />
                     </div>
                   )}
 
                   {/* Gradient overlay */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#101622] via-transparent to-black/40" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-ink-800 via-transparent to-black/40" />
 
                   {/* Badges on preview */}
                   <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                    <span className="rounded-md bg-black/60 backdrop-blur-md px-2 py-0.5 text-[10px] font-semibold text-cyan-400 border border-cyan-500/30">
+                    <span className="rounded-md bg-black/60 backdrop-blur-md px-2 py-0.5 text-[10px] font-semibold text-gold-400 border border-gold-500/30">
                       {project.aspectRatio}
                     </span>
-                    <span className="rounded-md bg-black/60 backdrop-blur-md px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                    <span className="rounded-md bg-black/60 backdrop-blur-md px-2 py-0.5 text-[10px] font-semibold text-stone-300">
                       {project.status}
                     </span>
                   </div>
@@ -319,32 +335,32 @@ export default function DashboardPage() {
                     <button
                       onClick={(e) => handleDeleteProject(project.id, e)}
                       title="Delete project"
-                      className="opacity-0 group-hover:opacity-100 flex h-7 w-7 items-center justify-center rounded-lg bg-black/70 text-slate-400 hover:text-red-400 hover:bg-black transition-all"
+                      className="opacity-0 group-hover:opacity-100 flex h-7 w-7 items-center justify-center rounded-lg bg-black/70 text-stone-400 hover:text-red-400 hover:bg-black transition-all"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
                   {/* Duration pill */}
-                  <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 text-xs font-mono text-slate-300 backdrop-blur-md">
-                    <Clock className="h-3 w-3 text-cyan-400" />
+                  <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 text-xs font-mono text-stone-300 backdrop-blur-md">
+                    <Clock className="h-3 w-3 text-gold-400" />
                     <span>{formatDuration(project.duration)}</span>
                   </div>
                 </div>
 
                 {/* Details Footer */}
                 <div className="p-4">
-                  <h3 className="font-semibold text-white line-clamp-1 group-hover:text-cyan-400 transition-colors">
+                  <h3 className="font-semibold text-paper line-clamp-1 group-hover:text-gold-400 transition-colors">
                     {project.title}
                   </h3>
-                  <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+                  <div className="mt-2 flex items-center justify-between text-xs text-stone-500">
                     <span>
                       {new Date(project.updatedAt).toLocaleDateString(undefined, {
                         month: "short",
                         day: "numeric",
                       })}
                     </span>
-                    <span className="flex items-center gap-1 text-cyan-400 group-hover:translate-x-0.5 transition-transform font-medium">
+                    <span className="flex items-center gap-1 text-gold-400 group-hover:translate-x-0.5 transition-transform font-medium">
                       Open Editor &rarr;
                     </span>
                   </div>
@@ -358,9 +374,9 @@ export default function DashboardPage() {
       {/* New Project Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-[#101622] p-6 shadow-2xl">
-            <h2 className="text-xl font-bold text-white mb-1">Create New Video Project</h2>
-            <p className="text-xs text-slate-400 mb-6">Upload your video to begin automatic word-level transcription</p>
+          <div className="w-full max-w-lg rounded-2xl border border-stone-800 bg-ink-800 p-6 shadow-2xl">
+            <h2 className="text-xl font-bold text-paper mb-1">Create New Video Project</h2>
+            <p className="text-xs text-stone-400 mb-6">Upload your video to begin automatic word-level transcription</p>
 
             {modalError && (
               <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
@@ -372,7 +388,7 @@ export default function DashboardPage() {
             <form onSubmit={handleCreateAndUpload} className="space-y-5">
               {/* Project Title */}
               <div>
-                <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+                <label className="block text-xs font-medium uppercase tracking-wider text-stone-400 mb-1.5">
                   Project Title
                 </label>
                 <input
@@ -380,120 +396,79 @@ export default function DashboardPage() {
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="e.g. 1027 (1) Viral Clip"
-                  className="w-full rounded-xl border border-slate-800 bg-[#0B0F17] py-2.5 px-3.5 text-sm text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none transition-colors"
+                  className="w-full rounded-xl border border-stone-800 bg-ink-900 py-2.5 px-3.5 text-sm text-paper placeholder-stone-600 focus:border-gold-500 focus:outline-none transition-colors"
                 />
-              </div>
-
-              {/* Aspect Ratio Selector */}
-              <div>
-                <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-                  Aspect Ratio
-                </label>
-                <div className="grid grid-cols-3 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setNewAspectRatio("9:16")}
-                    className={`flex flex-col items-center justify-center rounded-xl border p-3 transition-all ${
-                      newAspectRatio === "9:16"
-                        ? "border-cyan-400 bg-cyan-500/10 text-cyan-400 shadow-glow"
-                        : "border-slate-800 bg-[#0B0F17] text-slate-400 hover:border-slate-700"
-                    }`}
-                  >
-                    <Smartphone className="h-5 w-5 mb-1" />
-                    <span className="text-xs font-semibold">9:16 Vertical</span>
-                    <span className="text-[10px] text-slate-500">TikTok / Reels</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setNewAspectRatio("16:9")}
-                    className={`flex flex-col items-center justify-center rounded-xl border p-3 transition-all ${
-                      newAspectRatio === "16:9"
-                        ? "border-cyan-400 bg-cyan-500/10 text-cyan-400 shadow-glow"
-                        : "border-slate-800 bg-[#0B0F17] text-slate-400 hover:border-slate-700"
-                    }`}
-                  >
-                    <Monitor className="h-5 w-5 mb-1" />
-                    <span className="text-xs font-semibold">16:9 Landscape</span>
-                    <span className="text-[10px] text-slate-500">YouTube</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setNewAspectRatio("1:1")}
-                    className={`flex flex-col items-center justify-center rounded-xl border p-3 transition-all ${
-                      newAspectRatio === "1:1"
-                        ? "border-cyan-400 bg-cyan-500/10 text-cyan-400 shadow-glow"
-                        : "border-slate-800 bg-[#0B0F17] text-slate-400 hover:border-slate-700"
-                    }`}
-                  >
-                    <Square className="h-5 w-5 mb-1" />
-                    <span className="text-xs font-semibold">1:1 Square</span>
-                    <span className="text-[10px] text-slate-500">Feed Post</span>
-                  </button>
-                </div>
               </div>
 
               {/* Video File Drop Zone */}
               <div>
-                <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
-                  Video File (MP4, MOV, WebM - Up to 500MB)
+                <label className="block text-xs font-medium uppercase tracking-wider text-stone-400 mb-1.5">
+                  Video File (MP4, MOV, WebM, MKV - Up to 500MB)
                 </label>
                 <div
                   onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragOver(true);
+                  }}
+                  onDragLeave={() => setIsDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragOver(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) selectFile(file);
+                  }}
                   className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center cursor-pointer transition-all ${
-                    selectedFile
-                      ? "border-cyan-500/50 bg-cyan-500/5"
-                      : "border-slate-800 bg-[#0B0F17] hover:border-cyan-500/30"
+                    selectedFile || isDragOver
+                      ? "border-gold-500/50 bg-gold-500/5"
+                      : "border-stone-800 bg-ink-900 hover:border-gold-500/30"
                   }`}
                 >
                   <input
                     type="file"
                     ref={fileInputRef}
-                    accept="video/mp4,video/quicktime,video/webm"
+                    accept="video/mp4,video/quicktime,video/webm,video/x-matroska"
                     className="hidden"
                     onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        setSelectedFile(e.target.files[0]);
-                        if (!newTitle) {
-                          setNewTitle(e.target.files[0].name.replace(/\.[^/.]+$/, ""));
-                        }
-                      }
+                      if (e.target.files?.[0]) selectFile(e.target.files[0]);
                     }}
                   />
 
                   {selectedFile ? (
                     <div className="flex items-center gap-3 text-left">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-400">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gold-500/20 text-gold-400">
                         <CheckCircle2 className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-sm font-semibold text-white line-clamp-1">{selectedFile.name}</div>
-                        <div className="text-xs text-slate-400">
+                        <div className="text-sm font-semibold text-paper line-clamp-1">{selectedFile.name}</div>
+                        <div className="text-xs text-stone-400">
                           {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
                         </div>
                       </div>
                     </div>
                   ) : (
                     <>
-                      <UploadCloud className="h-8 w-8 text-cyan-400 mb-2" />
-                      <span className="text-sm font-medium text-white">Click or drag video here</span>
-                      <span className="text-xs text-slate-500 mt-1">MP4, MOV, WebM accepted</span>
+                      <UploadCloud className="h-8 w-8 text-gold-400 mb-2" />
+                      <span className="text-sm font-medium text-paper">Click or drag video here</span>
+                      <span className="text-xs text-stone-500 mt-1">MP4, MOV, WebM, MKV accepted</span>
                     </>
                   )}
                 </div>
+                <p className="mt-2 text-[11px] text-stone-500">
+                  The project uses your video&apos;s own aspect ratio (9:16, 16:9 or 1:1 is detected automatically).
+                </p>
               </div>
 
               {/* Upload Progress */}
               {isUploading && (
                 <div className="space-y-2">
-                  <div className="flex justify-between text-xs text-slate-400">
+                  <div className="flex justify-between text-xs text-stone-400">
                     <span>{uploadStatus}</span>
                     <span>{uploadProgress}%</span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800">
                     <div
-                      className="h-full bg-cyan-400 transition-all duration-300"
+                      className="h-full bg-gold-400 transition-all duration-300"
                       style={{ width: `${uploadProgress}%` }}
                     />
                   </div>
@@ -506,14 +481,14 @@ export default function DashboardPage() {
                   type="button"
                   disabled={isUploading}
                   onClick={() => setIsModalOpen(false)}
-                  className="rounded-xl border border-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-slate-800 transition-colors"
+                  className="rounded-xl border border-stone-800 px-4 py-2.5 text-sm font-medium text-stone-300 hover:bg-stone-800 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isUploading || !selectedFile}
-                  className="flex items-center gap-2 rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 transition-all shadow-glow"
+                  className="flex items-center gap-2 rounded-xl bg-gold-400 px-5 py-2.5 text-sm font-semibold text-ink-950 hover:bg-gold-300 disabled:opacity-50 transition-all shadow-glow"
                 >
                   {isUploading ? "Uploading Video..." : "Create & Launch Editor"}
                 </button>
