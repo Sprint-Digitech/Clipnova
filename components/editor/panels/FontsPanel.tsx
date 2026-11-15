@@ -56,15 +56,15 @@ export default function FontsPanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b border-stone-800/80 p-4">
+      <div className="border-b border-ink-600/80 p-4">
         <h2 className="text-base font-bold text-paper mb-2">Fonts</h2>
-        <div className="flex rounded-xl bg-ink-900 p-1 border border-stone-800">
+        <div className="flex rounded-xl bg-ink-900 p-1 border border-ink-600">
           <button
             onClick={() => setStyleScope("all")}
             className={`flex-1 rounded-lg py-1 text-xs font-semibold transition-all ${
               styleScope === "all"
-                ? "bg-gold-500/20 text-gold-400 border border-gold-500/30"
-                : "text-stone-400 hover:text-paper"
+                ? "bg-coral-500/20 text-coral-500 border border-coral-500/30"
+                : "text-paper/75 hover:text-paper"
             }`}
           >
             All captions
@@ -73,8 +73,8 @@ export default function FontsPanel() {
             onClick={() => setStyleScope("current")}
             className={`flex-1 rounded-lg py-1 text-xs font-semibold transition-all ${
               styleScope === "current"
-                ? "bg-gold-500/20 text-gold-400 border border-gold-500/30"
-                : "text-stone-400 hover:text-paper"
+                ? "bg-coral-500/20 text-coral-500 border border-coral-500/30"
+                : "text-paper/75 hover:text-paper"
             }`}
           >
             Just this one
@@ -92,14 +92,14 @@ export default function FontsPanel() {
               onClick={() => handleSelectFont(font.id)}
               className={`flex items-center justify-between rounded-xl border p-3.5 cursor-pointer transition-all ${
                 isSelected
-                  ? "border-gold-400 bg-gold-500/10 shadow-glow"
-                  : "border-stone-800 bg-ink-900 hover:border-stone-700"
+                  ? "border-coral-400 bg-coral-500/10 shadow-glow"
+                  : "border-ink-600 bg-ink-900 hover:border-ink-500"
               }`}
             >
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-stone-300">{font.name}</span>
-                  <span className="text-[10px] text-stone-500 rounded bg-stone-800/60 px-1.5 py-0.5">
+                  <span className="text-xs font-semibold text-paper">{font.name}</span>
+                  <span className="text-[10px] text-paper/60 rounded bg-ink-600/60 px-1.5 py-0.5">
                     {font.category}
                   </span>
                 </div>
@@ -112,7 +112,7 @@ export default function FontsPanel() {
               </div>
 
               {isSelected && (
-                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gold-400 text-ink-950">
+                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-coral-400 text-cream">
                   <Check className="h-3.5 w-3.5 stroke-[3]" />
                 </div>
               )}

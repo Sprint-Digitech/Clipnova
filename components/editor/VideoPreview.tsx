@@ -287,23 +287,23 @@ export default function VideoPreview() {
     <div
       className={
         isPreviewMode
-          ? "fixed inset-0 z-50 flex flex-col bg-black px-6 pb-4 pt-3 select-none"
+          ? "fixed inset-0 z-50 flex flex-col bg-ink-950 px-6 pb-4 pt-3 select-none"
           : "relative flex min-h-0 flex-1 flex-col bg-ink-950 px-4 pb-2 pt-4 select-none overflow-hidden"
       }
     >
       {isPreviewMode && (
         <div className="mb-3 flex shrink-0 items-center justify-between text-sm">
-          <div className="flex items-center gap-2 text-stone-300">
+          <div className="flex items-center gap-2 text-paper">
             <span className="font-semibold text-paper">Preview</span>
-            <span className="text-stone-500">· {projectTitle}</span>
-            <span className="hidden text-xs text-stone-500 sm:inline">
+            <span className="text-paper/60">· {projectTitle}</span>
+            <span className="hidden text-xs text-paper/60 sm:inline">
               — captions, hook and music as they will appear in the export
             </span>
           </div>
           <button
             onClick={() => setIsPreviewMode(false)}
             title="Close preview (Esc)"
-            className="flex items-center gap-1.5 rounded-lg border border-stone-700 px-3 py-1.5 text-xs text-stone-300 hover:bg-stone-800 hover:text-paper"
+            className="flex items-center gap-1.5 rounded-lg border border-ink-500 px-3 py-1.5 text-xs text-paper hover:bg-ink-600 hover:text-paper"
           >
             <X className="h-3.5 w-3.5" />
             Close
@@ -315,7 +315,7 @@ export default function VideoPreview() {
       <div ref={stageRef} className="flex min-h-0 flex-1 items-center justify-center">
         <div
           ref={containerRef}
-          className="relative overflow-hidden rounded-2xl border border-stone-800 bg-black shadow-2xl"
+          className="relative overflow-hidden rounded-2xl border border-ink-600 bg-black shadow-2xl"
           style={{ width: frameSize.width, height: frameSize.height }}
         >
           {videoUrl ? (
@@ -330,9 +330,9 @@ export default function VideoPreview() {
               className="h-full w-full object-contain cursor-pointer"
             />
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center text-xs text-stone-400">
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center text-xs text-paper/75">
               <span>No video uploaded for this project yet.</span>
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-gold-400 px-4 py-2 font-semibold text-ink-950 hover:bg-gold-300">
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-coral-400 px-4 py-2 font-semibold text-cream hover:bg-coral-300">
                 <UploadCloud className="h-4 w-4" />
                 {isUploading ? "Uploading & analyzing..." : "Upload video"}
                 <input
@@ -346,7 +346,7 @@ export default function VideoPreview() {
                   }}
                 />
               </label>
-              {uploadError && <span className="text-red-400">{uploadError}</span>}
+              {uploadError && <span className="text-red-600">{uploadError}</span>}
             </div>
           )}
 
@@ -388,8 +388,8 @@ export default function VideoPreview() {
                 !canEditCaption
                   ? "pointer-events-none"
                   : isDragging || isResizing
-                  ? "cursor-grabbing ring-2 ring-gold-400 ring-offset-2 ring-offset-black"
-                  : "cursor-grab hover:ring-1 hover:ring-gold-400/60"
+                  ? "cursor-grabbing ring-2 ring-coral-400 ring-offset-2 ring-offset-black"
+                  : "cursor-grab hover:ring-1 hover:ring-coral-400/60"
               }`}
               style={{
                 left: `${effectiveStyle.positionX ?? 50}%`,
@@ -442,7 +442,7 @@ export default function VideoPreview() {
                 <div
                   onMouseDown={handleMouseDownResize}
                   title="Drag to resize captions"
-                  className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full bg-gold-400 border-2 border-ink-950 cursor-nwse-resize opacity-0 group-hover:opacity-100 transition-opacity shadow-glow"
+                  className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full bg-coral-400 border-2 border-ink-950 cursor-nwse-resize opacity-0 group-hover:opacity-100 transition-opacity shadow-glow"
                 />
               )}
             </div>
@@ -460,7 +460,7 @@ export default function VideoPreview() {
           className="group relative h-1.5 w-full cursor-pointer rounded-full bg-paper/15 transition-all hover:h-2.5"
         >
           <div
-            className="h-full rounded-full bg-gold-400 shadow-glow"
+            className="h-full rounded-full bg-coral-400 shadow-glow"
             style={{ width: `${mediaDuration ? Math.min(100, (currentTime / mediaDuration) * 100) : 0}%` }}
           />
         </div>
@@ -475,7 +475,7 @@ export default function VideoPreview() {
             >
               {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-paper" />}
             </button>
-            <span className="whitespace-nowrap font-mono text-[11px] text-stone-300">
+            <span className="whitespace-nowrap font-mono text-[11px] text-paper">
               {formatTimecode(currentTime)} / {formatTimecode(mediaDuration)}
             </span>
           </div>
@@ -484,7 +484,7 @@ export default function VideoPreview() {
             <button
               onClick={() => setIsMuted(!isMuted)}
               title={isMuted ? "Unmute" : "Mute"}
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper/10 hover:bg-paper/20 transition-colors text-stone-300"
+              className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper/10 hover:bg-paper/20 transition-colors text-paper"
             >
               {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
             </button>
@@ -493,7 +493,7 @@ export default function VideoPreview() {
                 onClick={() => setIsPreviewMode(true)}
                 disabled={!videoUrl}
                 title="Full-screen preview"
-                className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper/10 hover:bg-paper/20 transition-colors text-stone-300 disabled:opacity-40"
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper/10 hover:bg-paper/20 transition-colors text-paper disabled:opacity-40"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>

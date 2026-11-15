@@ -178,18 +178,18 @@ export default function CaptioningWizard({
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-paper select-none">
       {/* Top Navbar matching Screenshot */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-stone-800/60 bg-ink-950 px-4 z-40">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-ink-600/60 bg-ink-950 px-4 z-40">
         <div className="flex items-center gap-3">
           <button
             onClick={onCancel}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-800/80 bg-ink-800 text-stone-400 hover:text-paper transition-colors"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-600/80 bg-ink-800 text-paper/75 hover:text-paper transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
         </div>
 
         {/* Center Project Dropdown */}
-        <div className="flex items-center gap-1 text-sm font-semibold text-stone-200">
+        <div className="flex items-center gap-1 text-sm font-semibold text-paper">
           <span>{projectTitle}</span>
         </div>
 
@@ -197,7 +197,7 @@ export default function CaptioningWizard({
         <div>
           <button
             disabled
-            className="flex items-center gap-2 rounded-xl bg-gold-400/30 px-4 py-1.5 text-xs font-semibold text-stone-400 cursor-not-allowed"
+            className="flex items-center gap-2 rounded-xl bg-coral-400/30 px-4 py-1.5 text-xs font-semibold text-paper/75 cursor-not-allowed"
           >
             Export &gt;
           </button>
@@ -207,33 +207,33 @@ export default function CaptioningWizard({
       {/* Main Body */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left Wizard Drawer (matching ClipCaption Screenshot 1 & 2) */}
-        <div className="w-[380px] shrink-0 border-r border-stone-800/60 bg-ink-800 flex flex-col justify-between overflow-y-auto">
+        <div className="w-[380px] shrink-0 border-r border-ink-600/60 bg-ink-800 flex flex-col justify-between overflow-y-auto">
           <div className="p-6">
             {/* Step Header */}
             <div className="flex items-center justify-between mb-2">
               <h1 className="text-xl font-bold tracking-tight text-paper">
                 {currentStep === 2 ? "Confirm the language" : "Creating your captions..."}
               </h1>
-              <span className="text-xs font-medium text-stone-400">Step {currentStep} of 5</span>
+              <span className="text-xs font-medium text-paper/75">Step {currentStep} of 5</span>
             </div>
 
-            {/* Gold Progress Line */}
-            <div className="h-1 w-full bg-stone-800 rounded-full overflow-hidden mb-5">
+            {/* Accent Progress Line */}
+            <div className="h-1 w-full bg-ink-600 rounded-full overflow-hidden mb-5">
               <div
-                className="h-full bg-gold-400 transition-all duration-500 shadow-glow"
+                className="h-full bg-coral-400 transition-all duration-500 shadow-glow"
                 style={{ width: `${(currentStep / 5) * 100}%` }}
               />
             </div>
 
             {error && (
-              <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400 space-y-2">
+              <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600 space-y-2">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                   <span className="break-words">{error}</span>
                 </div>
                 <button
                   onClick={handleStartTranscription}
-                  className="rounded-lg bg-red-500/20 px-3 py-1 font-semibold text-red-300 hover:bg-red-500/30"
+                  className="rounded-lg bg-red-500/20 px-3 py-1 font-semibold text-red-600 hover:bg-red-500/30"
                 >
                   Try again
                 </button>
@@ -241,10 +241,10 @@ export default function CaptioningWizard({
             )}
 
             {/* Vertical Steps List */}
-            <div className="space-y-6 relative before:absolute before:left-3.5 before:top-4 before:bottom-4 before:w-0.5 before:bg-stone-800">
+            <div className="space-y-6 relative before:absolute before:left-3.5 before:top-4 before:bottom-4 before:w-0.5 before:bg-ink-600">
               {/* Step 1: Uploading Video */}
               <div className="relative flex items-start gap-4">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gold-400 text-ink-950 shadow-glow z-10">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-coral-400 text-cream shadow-glow z-10">
                   <CheckCircle2 className="h-4 w-4" />
                 </div>
                 <div className="flex-1 pt-0.5">
@@ -257,27 +257,27 @@ export default function CaptioningWizard({
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full z-10 transition-colors ${
                     currentStep > 2
-                      ? "bg-gold-400 text-ink-950 shadow-glow"
+                      ? "bg-coral-400 text-cream shadow-glow"
                       : currentStep === 2
-                      ? "border-2 border-gold-400 bg-gold-500/10 text-gold-400"
-                      : "border border-stone-700 bg-stone-900 text-stone-600"
+                      ? "border-2 border-coral-400 bg-coral-500/10 text-coral-500"
+                      : "border border-ink-500 bg-ink-700 text-paper/45"
                   }`}
                 >
-                  {currentStep > 2 ? <CheckCircle2 className="h-4 w-4" /> : <div className="h-2 w-2 rounded-full bg-gold-400" />}
+                  {currentStep > 2 ? <CheckCircle2 className="h-4 w-4" /> : <div className="h-2 w-2 rounded-full bg-coral-400" />}
                 </div>
 
                 <div className="flex-1 pt-0.5">
                   <span className="text-sm font-semibold text-paper block">Language</span>
 
                   {currentStep === 2 && (
-                    <div className="mt-3 rounded-2xl border border-stone-800 bg-ink-950 p-4 space-y-4">
+                    <div className="mt-3 rounded-2xl border border-ink-600 bg-ink-950 p-4 space-y-4">
                       <div>
-                        <label className="block text-xs text-stone-400 mb-1.5">
+                        <label className="block text-xs text-paper/75 mb-1.5">
                           {isDetectingLang ? (
                             "Detecting the spoken language..."
                           ) : detected ? (
                             <>
-                              Detected <span className="text-gold-400 font-semibold">{detected.name}</span> — change if it&apos;s wrong
+                              Detected <span className="text-coral-500 font-semibold">{detected.name}</span> — change if it&apos;s wrong
                             </>
                           ) : (
                             <>{detectError} Pick the language, or leave it on auto-detect.</>
@@ -287,7 +287,7 @@ export default function CaptioningWizard({
                           value={selectedLang}
                           disabled={isDetectingLang}
                           onChange={(e) => setSelectedLang(e.target.value)}
-                          className="w-full rounded-xl border border-stone-800 bg-ink-800 py-2 px-3 text-xs font-semibold text-paper focus:border-gold-500 focus:outline-none disabled:opacity-50"
+                          className="w-full rounded-xl border border-ink-600 bg-ink-800 py-2 px-3 text-xs font-semibold text-paper focus:border-coral-500 focus:outline-none disabled:opacity-50"
                         >
                           <option value="">Auto-detect</option>
                           {languageOptions.map((l) => (
@@ -300,30 +300,30 @@ export default function CaptioningWizard({
 
                       {/* "Show in English letters" toggle (Devanagari languages only) */}
                       {canTransliterate && (
-                      <div className="pt-2 border-t border-stone-800/80">
+                      <div className="pt-2 border-t border-ink-600/80">
                         <div className="flex items-center justify-between mb-1">
                           <span className="text-xs font-bold text-paper">Show in English letters</span>
                           <button
                             type="button"
                             onClick={() => setShowInEnglishLetters(!showInEnglishLetters)}
                             className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
-                              showInEnglishLetters ? "bg-gold-400" : "bg-stone-800"
+                              showInEnglishLetters ? "bg-coral-400" : "bg-ink-500"
                             }`}
                           >
                             <span
-                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-ink-950 shadow ring-0 transition duration-200 ease-in-out ${
+                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-cream shadow ring-0 transition duration-200 ease-in-out ${
                                 showInEnglishLetters ? "translate-x-4" : "translate-x-0"
                               }`}
                             />
                           </button>
                         </div>
-                        <p className="text-[11px] text-stone-400 mb-2">
+                        <p className="text-[11px] text-paper/75 mb-2">
                           Keep the same words — just written with English letters
                         </p>
-                        <div className="inline-flex items-center gap-2 rounded-lg bg-ink-700 px-2.5 py-1 text-[11px] font-mono border border-stone-800 text-stone-300">
+                        <div className="inline-flex items-center gap-2 rounded-lg bg-ink-700 px-2.5 py-1 text-[11px] font-mono border border-ink-600 text-paper">
                           <span>नमस्ते</span>
-                          <span className="text-gold-400">&rarr;</span>
-                          <span className="font-semibold text-gold-400">namaste</span>
+                          <span className="text-coral-500">&rarr;</span>
+                          <span className="font-semibold text-coral-500">namaste</span>
                         </div>
                       </div>
                       )}
@@ -331,11 +331,11 @@ export default function CaptioningWizard({
                       <button
                         onClick={handleLanguageContinue}
                         disabled={isDetectingLang}
-                        className="disabled:opacity-50 w-full flex items-center justify-center gap-2 rounded-xl bg-gold-400 py-2.5 text-xs font-bold text-ink-950 hover:bg-gold-300 transition-all shadow-glow active:scale-[0.98]"
+                        className="disabled:opacity-50 w-full flex items-center justify-center gap-2 rounded-xl bg-coral-400 py-2.5 text-xs font-bold text-cream hover:bg-coral-300 transition-all shadow-glow active:scale-[0.98]"
                       >
                         Continue &rarr;
                       </button>
-                      <p className="text-[10px] text-stone-500 text-center">
+                      <p className="text-[10px] text-paper/60 text-center">
                         Language can&apos;t be changed after this step.
                       </p>
                     </div>
@@ -348,62 +348,62 @@ export default function CaptioningWizard({
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full z-10 transition-colors ${
                     currentStep > 3
-                      ? "bg-gold-400 text-ink-950 shadow-glow"
+                      ? "bg-coral-400 text-cream shadow-glow"
                       : currentStep === 3
-                      ? "border-2 border-gold-400 bg-gold-500/10 text-gold-400"
-                      : "border border-stone-700 bg-stone-900 text-stone-600"
+                      ? "border-2 border-coral-400 bg-coral-500/10 text-coral-500"
+                      : "border border-ink-500 bg-ink-700 text-paper/45"
                   }`}
                 >
-                  {currentStep > 3 ? <CheckCircle2 className="h-4 w-4" /> : <div className="h-2 w-2 rounded-full bg-gold-400" />}
+                  {currentStep > 3 ? <CheckCircle2 className="h-4 w-4" /> : <div className="h-2 w-2 rounded-full bg-coral-400" />}
                 </div>
 
                 <div className="flex-1 pt-0.5">
                   <span className="text-sm font-semibold text-paper block">AI extras</span>
 
                   {currentStep === 3 && (
-                    <div className="mt-3 rounded-2xl border border-stone-800 bg-ink-950 p-4 space-y-3">
+                    <div className="mt-3 rounded-2xl border border-ink-600 bg-ink-950 p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-xs font-semibold text-paper block">Viral Hook Opener</span>
-                          <span className="text-[10px] text-stone-500">First 2 seconds retention opener</span>
+                          <span className="text-[10px] text-paper/60">First 2 seconds retention opener</span>
                         </div>
                         <input
                           type="checkbox"
                           checked={hookOpener}
                           onChange={(e) => setHookOpener(e.target.checked)}
-                          className="h-4 w-4 accent-gold-400 cursor-pointer"
+                          className="h-4 w-4 accent-coral-400 cursor-pointer"
                         />
                       </div>
 
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-xs font-semibold text-paper block">Auto Emoji Highlights</span>
-                          <span className="text-[10px] text-stone-500">Inject emojis into key power words</span>
+                          <span className="text-[10px] text-paper/60">Inject emojis into key power words</span>
                         </div>
                         <input
                           type="checkbox"
                           checked={autoEmojis}
                           onChange={(e) => setAutoEmojis(e.target.checked)}
-                          className="h-4 w-4 accent-gold-400 cursor-pointer"
+                          className="h-4 w-4 accent-coral-400 cursor-pointer"
                         />
                       </div>
 
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-xs font-semibold text-paper block">Snappy Start</span>
-                          <span className="text-[10px] text-stone-500">Skip initial 0.3s silence</span>
+                          <span className="text-[10px] text-paper/60">Skip initial 0.3s silence</span>
                         </div>
                         <input
                           type="checkbox"
                           checked={snappyStart}
                           onChange={(e) => setSnappyStart(e.target.checked)}
-                          className="h-4 w-4 accent-gold-400 cursor-pointer"
+                          className="h-4 w-4 accent-coral-400 cursor-pointer"
                         />
                       </div>
 
                       <button
                         onClick={handleStartTranscription}
-                        className="w-full flex items-center justify-center gap-2 rounded-xl bg-gold-400 py-2.5 text-xs font-bold text-ink-950 hover:bg-gold-300 transition-all shadow-glow active:scale-[0.98]"
+                        className="w-full flex items-center justify-center gap-2 rounded-xl bg-coral-400 py-2.5 text-xs font-bold text-cream hover:bg-coral-300 transition-all shadow-glow active:scale-[0.98]"
                       >
                         Generate Captions &rarr;
                       </button>
@@ -417,30 +417,30 @@ export default function CaptioningWizard({
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full z-10 transition-colors ${
                     currentStep > 4
-                      ? "bg-gold-400 text-ink-950 shadow-glow"
+                      ? "bg-coral-400 text-cream shadow-glow"
                       : currentStep === 4
-                      ? "border-2 border-gold-400 bg-gold-500/10 text-gold-400 animate-pulse"
-                      : "border border-stone-700 bg-stone-900 text-stone-600"
+                      ? "border-2 border-coral-400 bg-coral-500/10 text-coral-500 animate-pulse"
+                      : "border border-ink-500 bg-ink-700 text-paper/45"
                   }`}
                 >
-                  {currentStep > 4 ? <CheckCircle2 className="h-4 w-4" /> : <div className="h-2 w-2 rounded-full bg-gold-400" />}
+                  {currentStep > 4 ? <CheckCircle2 className="h-4 w-4" /> : <div className="h-2 w-2 rounded-full bg-coral-400" />}
                 </div>
 
                 <div className="flex-1 pt-0.5">
                   <span className="text-sm font-semibold text-paper block">Transcribe audio</span>
-                  <span className="text-[11px] text-stone-500 block">
+                  <span className="text-[11px] text-paper/60 block">
                     ~ {Math.max(5, Math.round(duration * 0.4))}s for a clip this length
                   </span>
 
                   {currentStep === 4 && (
                     <div className="mt-2 space-y-1.5">
-                      <div className="flex justify-between text-[11px] font-mono text-gold-400">
+                      <div className="flex justify-between text-[11px] font-mono text-coral-500">
                         <span>{statusMessage}</span>
                         <span>{transcribeProgress}%</span>
                       </div>
-                      <div className="h-1.5 w-full bg-stone-800 rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full bg-ink-600 rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-gold-400 transition-all duration-300 shadow-glow"
+                          className="h-full bg-coral-400 transition-all duration-300 shadow-glow"
                           style={{ width: `${transcribeProgress}%` }}
                         />
                       </div>
@@ -454,17 +454,17 @@ export default function CaptioningWizard({
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full z-10 transition-colors ${
                     currentStep === 5
-                      ? "border-2 border-gold-400 bg-gold-500/10 text-gold-400 animate-pulse"
-                      : "border border-stone-700 bg-stone-900 text-stone-600"
+                      ? "border-2 border-coral-400 bg-coral-500/10 text-coral-500 animate-pulse"
+                      : "border border-ink-500 bg-ink-700 text-paper/45"
                   }`}
                 >
-                  <div className="h-2 w-2 rounded-full bg-gold-400" />
+                  <div className="h-2 w-2 rounded-full bg-coral-400" />
                 </div>
 
                 <div className="flex-1 pt-0.5">
                   <span className="text-sm font-semibold text-paper block">Build captions</span>
                   {currentStep === 5 && (
-                    <span className="text-[11px] text-gold-400 block mt-1">
+                    <span className="text-[11px] text-coral-500 block mt-1">
                       Finalizing word alignment and styles...
                     </span>
                   )}
@@ -477,7 +477,7 @@ export default function CaptioningWizard({
           <div className="p-6 pt-0">
             <button
               onClick={onCancel}
-              className="text-xs text-stone-400 hover:text-paper transition-colors"
+              className="text-xs text-paper/75 hover:text-paper transition-colors"
             >
               Cancel
             </button>
@@ -486,10 +486,10 @@ export default function CaptioningWizard({
 
         {/* Right Main Canvas: "WHILE WE WORK" Dynamic Animation & Tips Carousel (matching Screenshot 1 & 2) */}
         <div className="flex flex-1 flex-col items-center justify-center bg-ink-950 p-8 relative">
-          <div className="w-full max-w-2xl rounded-3xl border border-stone-800/80 bg-ink-800 p-10 shadow-2xl relative overflow-hidden">
+          <div className="w-full max-w-2xl rounded-3xl border border-ink-600/80 bg-ink-800 p-10 shadow-2xl relative overflow-hidden">
             {/* Header Tag */}
-            <div className="flex items-center gap-2 text-xs font-semibold tracking-wider uppercase text-stone-400 mb-8">
-              <Sparkles className="h-3.5 w-3.5 text-gold-400" />
+            <div className="flex items-center gap-2 text-xs font-semibold tracking-wider uppercase text-paper/75 mb-8">
+              <Sparkles className="h-3.5 w-3.5 text-coral-500" />
               <span>
                 {activeSlide === 0
                   ? "WHILE WE WORK · WORD-PERFECT TIMING"
@@ -504,12 +504,12 @@ export default function CaptioningWizard({
               <div className="flex flex-col items-center justify-center py-10 text-center animate-fadeIn">
                 <div className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-6">
                   <span>this </span>
-                  <span className="text-gold-400 shadow-glow font-black inline-block animate-pulse">
+                  <span className="text-coral-500 shadow-glow font-black inline-block animate-pulse">
                     is
                   </span>
                   <span> the part that pops</span>
                 </div>
-                <p className="max-w-md text-sm text-stone-400">
+                <p className="max-w-md text-sm text-paper/75">
                   Karaoke word-sync — every word lands on the beat. No timeline, no manual dragging.
                 </p>
               </div>
@@ -522,13 +522,13 @@ export default function CaptioningWizard({
                   {["KARAOKE", "HORMOZI", "BOXED", "SCATTER"].map((name) => (
                     <div
                       key={name}
-                      className="aspect-[3/4] rounded-xl border border-stone-700 bg-ink-700 flex items-center justify-center text-[11px] font-extrabold text-stone-300 shadow-lg hover:border-gold-400 transition-colors"
+                      className="aspect-[3/4] rounded-xl border border-ink-500 bg-ink-700 flex items-center justify-center text-[11px] font-extrabold text-paper shadow-lg hover:border-coral-400 transition-colors"
                     >
                       {name}
                     </div>
                   ))}
                 </div>
-                <p className="max-w-md text-sm text-stone-400">
+                <p className="max-w-md text-sm text-paper/75">
                   Pick the look that stops the scroll — the preview matches your export pixel for pixel.
                 </p>
               </div>
@@ -537,10 +537,10 @@ export default function CaptioningWizard({
             {/* Slide 3: Retention Hooks */}
             {activeSlide === 2 && (
               <div className="flex flex-col items-center justify-center py-8 text-center animate-fadeIn">
-                <div className="rounded-2xl border-2 border-yellow-400/40 bg-gradient-to-r from-yellow-400 to-amber-500 px-6 py-3 text-2xl sm:text-3xl font-extrabold text-ink-950 shadow-2xl mb-6">
+                <div className="rounded-2xl border-2 border-yellow-400/40 bg-gradient-to-r from-yellow-400 to-amber-500 px-6 py-3 text-2xl sm:text-3xl font-extrabold text-[#0F172A] shadow-2xl mb-6">
                   STOP SCROLLING!
                 </div>
-                <p className="max-w-md text-sm text-stone-400">
+                <p className="max-w-md text-sm text-paper/75">
                   Opener templates in the first two seconds that hook viewers and double watch time.
                 </p>
               </div>
@@ -553,7 +553,7 @@ export default function CaptioningWizard({
                   key={idx}
                   onClick={() => setActiveSlide(idx)}
                   className={`h-1.5 rounded-full transition-all ${
-                    activeSlide === idx ? "w-6 bg-gold-400" : "w-1.5 bg-stone-700 hover:bg-stone-500"
+                    activeSlide === idx ? "w-6 bg-coral-400" : "w-1.5 bg-ink-500 hover:bg-ink-500"
                   }`}
                 />
               ))}

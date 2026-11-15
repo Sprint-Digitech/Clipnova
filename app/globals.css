@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --background: #08090B;
-  --foreground: #F5F3EF;
+  --background: #F3EEE8;
+  --foreground: #17645F;
 }
 
 body {
@@ -21,29 +21,62 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #08090B;
+  background: #F3EEE8;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #26272D;
+  background: #D2C7B8;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4D3C00;
+  background: #17645F;
 }
 
 /* Slider and interactive styling */
 input[type="range"] {
-  accent-color: #FFC900;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #E3DBD0;
+  accent-color: #FF6845;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #FF6845;
+  border: 2px solid #FFFDFA;
+  box-shadow: 0 1px 4px rgba(23, 100, 95, 0.35);
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #FF6845;
+  border: 2px solid #FFFDFA;
+  box-shadow: 0 1px 4px rgba(23, 100, 95, 0.35);
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 9999px;
+  background: #FF6845;
 }
 
 ::selection {
-  background: rgba(255, 201, 0, 0.3);
-  color: #F5F3EF;
+  background: rgba(255, 104, 69, 0.3);
+  color: #17645F;
 }
 
-/* Native form controls (color pickers, selects) follow the dark theme */
+/* Native form controls (color pickers, selects) follow the light theme */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }

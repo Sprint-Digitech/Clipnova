@@ -1,7 +1,8 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Brand palette: Midnight Black #08090B, Pure White #F5F3EF, Vibrant Golden Yellow #FFC900.
+ * Brand palette (light theme): Warm Ivory #F3EEE8 surfaces, Deep Teal Green #17645F text,
+ * Coral Orange #FF6845 accents.
  */
 const config: Config = {
   content: [
@@ -12,40 +13,44 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Midnight Black surfaces, darkest (page) to lightest (raised cards)
+        // Warm Ivory surfaces: 950 = video stage (deepest), 900 = page, 800 = panels,
+        // 700 = raised cards, 600/500 = borders and tracks, 400 = Deep Teal fill
         ink: {
-          DEFAULT: "#08090B",
-          950: "#08090B",
-          900: "#0E0F12",
-          800: "#141519",
-          700: "#1B1C21",
-          600: "#26272D",
-          500: "#34353C",
+          DEFAULT: "#F3EEE8",
+          950: "#EAE3D9",
+          900: "#F3EEE8",
+          800: "#F8F4EF",
+          700: "#FFFDFA",
+          600: "#E3DBD0",
+          500: "#D2C7B8",
+          400: "#17645F",
         },
-        // Pure White text
+        // Deep Teal text
         paper: {
-          DEFAULT: "#F5F3EF",
-          muted: "#CFCBC2",
+          DEFAULT: "#17645F",
+          muted: "#4A817C",
         },
-        // Vibrant Golden Yellow accent (400 is the brand colour)
-        gold: {
-          50: "#FFFAE5",
-          100: "#FFF3BF",
-          200: "#FFE680",
-          300: "#FFD633",
-          400: "#FFC900",
-          500: "#E6B500",
-          600: "#B38D00",
-          700: "#806500",
-          800: "#4D3C00",
-          900: "#332800",
-          950: "#1A1400",
+        // Text/icons that sit on coral or teal fills
+        cream: "#FFFDFA",
+        // Coral Orange accent (400 is the brand colour)
+        coral: {
+          50: "#FFF1ED",
+          100: "#FFDDD3",
+          200: "#FFBBA8",
+          300: "#FF8F70",
+          400: "#FF6845",
+          500: "#F04E29",
+          600: "#C73A1A",
+          700: "#962B13",
+          800: "#5E1B0C",
+          900: "#3D1208",
+          950: "#200904",
         },
-        background: "#08090B",
+        background: "#F3EEE8",
         primary: {
-          DEFAULT: "#FFC900",
-          hover: "#FFD633",
-          foreground: "#08090B",
+          DEFAULT: "#FF6845",
+          hover: "#FF8F70",
+          foreground: "#FFFDFA",
         },
       },
       fontFamily: {
@@ -54,8 +59,8 @@ const config: Config = {
         impact: ["Bebas Neue", "Anton", "sans-serif"],
       },
       boxShadow: {
-        glow: "0 0 20px -6px rgba(255, 201, 0, 0.45)",
-        card: "0 4px 20px -2px rgba(0, 0, 0, 0.6)",
+        glow: "0 0 20px -6px rgba(255, 104, 69, 0.5)",
+        card: "0 4px 20px -2px rgba(23, 100, 95, 0.15)",
       },
     },
   },

@@ -106,24 +106,24 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
-      <div className="w-full max-w-md rounded-2xl border border-stone-800 bg-ink-800 p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-paper/30 backdrop-blur-md">
+      <div className="w-full max-w-md rounded-2xl border border-ink-600 bg-ink-800 p-6 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <Film className="h-5 w-5 text-gold-400" />
+            <Film className="h-5 w-5 text-coral-500" />
             <h2 className="text-lg font-bold text-paper">Export Video</h2>
           </div>
           <button
             onClick={onClose}
             disabled={isExporting}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:text-paper hover:bg-stone-800"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-paper/75 hover:text-paper hover:bg-ink-600"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {error && (
-          <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -132,7 +132,7 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
         {!isExporting && !downloadUrl && (
           <div className="space-y-4">
             <div>
-              <label className="block text-xs uppercase font-medium tracking-wider text-stone-400 mb-2">
+              <label className="block text-xs uppercase font-medium tracking-wider text-paper/75 mb-2">
                 Resolution
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -143,8 +143,8 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
                     onClick={() => setResolution(res)}
                     className={`rounded-xl border py-2.5 text-xs font-semibold transition-all ${
                       resolution === res
-                        ? "border-gold-400 bg-gold-500/10 text-gold-400 shadow-glow"
-                        : "border-stone-800 bg-ink-900 text-stone-400 hover:text-paper"
+                        ? "border-coral-400 bg-coral-500/10 text-coral-500 shadow-glow"
+                        : "border-ink-600 bg-ink-900 text-paper/75 hover:text-paper"
                     }`}
                   >
                     {res} {res === "1080p" ? "(Full HD)" : "(Fast)"}
@@ -154,7 +154,7 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
             </div>
 
             <div>
-              <label className="block text-xs uppercase font-medium tracking-wider text-stone-400 mb-2">
+              <label className="block text-xs uppercase font-medium tracking-wider text-paper/75 mb-2">
                 Frame Rate
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -165,8 +165,8 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
                     onClick={() => setFps(f)}
                     className={`rounded-xl border py-2.5 text-xs font-semibold transition-all ${
                       fps === f
-                        ? "border-gold-400 bg-gold-500/10 text-gold-400 shadow-glow"
-                        : "border-stone-800 bg-ink-900 text-stone-400 hover:text-paper"
+                        ? "border-coral-400 bg-coral-500/10 text-coral-500 shadow-glow"
+                        : "border-ink-600 bg-ink-900 text-paper/75 hover:text-paper"
                     }`}
                   >
                     {f} FPS
@@ -177,7 +177,7 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
 
             <button
               onClick={handleStartExport}
-              className="w-full mt-4 flex items-center justify-center gap-2 rounded-xl bg-gold-400 py-3 text-sm font-semibold text-ink-950 hover:bg-gold-300 transition-all shadow-glow"
+              className="w-full mt-4 flex items-center justify-center gap-2 rounded-xl bg-coral-400 py-3 text-sm font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow"
             >
               <Sparkles className="h-4 w-4" />
               Render &amp; Export MP4
@@ -187,23 +187,23 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
 
         {isExporting && (
           <div className="py-6 space-y-4 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gold-500/10 text-gold-400 border border-gold-500/20 shadow-glow animate-pulse">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-coral-500/10 text-coral-500 border border-coral-500/20 shadow-glow animate-pulse">
               <RefreshCw className="h-6 w-6 animate-spin" />
             </div>
 
             <div>
               <h3 className="text-sm font-bold text-paper">{statusMessage}</h3>
-              <p className="text-xs text-stone-400 mt-0.5">Please do not close this window</p>
+              <p className="text-xs text-paper/75 mt-0.5">Please do not close this window</p>
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex justify-between text-xs font-mono text-gold-400">
+              <div className="flex justify-between text-xs font-mono text-coral-500">
                 <span>Progress</span>
                 <span>{progress}%</span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-ink-600">
                 <div
-                  className="h-full bg-gold-400 transition-all duration-300 shadow-glow"
+                  className="h-full bg-coral-400 transition-all duration-300 shadow-glow"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -213,13 +213,13 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
 
         {downloadUrl && (
           <div className="py-6 space-y-4 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shadow-glow">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 shadow-glow">
               <CheckCircle2 className="h-7 w-7" />
             </div>
 
             <div>
               <h3 className="text-base font-bold text-paper">Export Complete!</h3>
-              <p className="text-xs text-stone-400 mt-1">
+              <p className="text-xs text-paper/75 mt-1">
                 Your video with animated captions is ready to download.
               </p>
             </div>
@@ -227,7 +227,7 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
             <a
               href={downloadUrl}
               download={`${projectTitle.replace(/[^a-zA-Z0-9_-]/g, "_")}_captioned.mp4`}
-              className="w-full flex items-center justify-center gap-2 rounded-xl bg-gold-400 py-3 text-sm font-semibold text-ink-950 hover:bg-gold-300 transition-all shadow-glow"
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-coral-400 py-3 text-sm font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow"
             >
               <Download className="h-4 w-4" />
               Download MP4 Video
@@ -238,7 +238,7 @@ export default function ExportModal({ isOpen, onClose }: ExportModalProps) {
                 setDownloadUrl(null);
                 onClose();
               }}
-              className="text-xs text-stone-500 hover:text-paper"
+              className="text-xs text-paper/60 hover:text-paper"
             >
               Done
             </button>

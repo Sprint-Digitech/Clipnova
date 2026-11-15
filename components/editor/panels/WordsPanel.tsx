@@ -64,15 +64,15 @@ export default function WordsPanel() {
   return (
     <div className="flex h-full flex-col">
       {/* Header matching ClipCaption */}
-      <div className="border-b border-stone-800/80 p-4">
+      <div className="border-b border-ink-600/80 p-4">
         <div className="flex items-center justify-between mb-1">
           <h2 className="text-base font-bold text-paper">Words</h2>
-          <div className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-ink-900 px-2 py-1 text-[11px] text-stone-400">
+          <div className="flex items-center gap-1.5 rounded-lg border border-ink-600 bg-ink-900 px-2 py-1 text-[11px] text-paper/75">
             <button
               onClick={() => {
                 reflowWordsPerLine(Math.max(1, targetPerLine - 1));
               }}
-              className="text-stone-400 hover:text-paper px-1 font-bold"
+              className="text-paper/75 hover:text-paper px-1 font-bold"
             >
               -
             </button>
@@ -81,19 +81,19 @@ export default function WordsPanel() {
               onClick={() => {
                 reflowWordsPerLine(Math.min(8, targetPerLine + 1));
               }}
-              className="text-stone-400 hover:text-paper px-1 font-bold"
+              className="text-paper/75 hover:text-paper px-1 font-bold"
             >
               +
             </button>
           </div>
         </div>
-        <div className="flex items-center justify-between mt-2 pt-2 border-t border-stone-800/40">
-          <p className="text-xs text-stone-400">
+        <div className="flex items-center justify-between mt-2 pt-2 border-t border-ink-600/40">
+          <p className="text-xs text-paper/75">
             Tap a word to edit; tap a gap to split.
           </p>
           <button
             onClick={() => setIsWizardOpen(true)}
-            className="flex items-center gap-1 text-[11px] text-gold-400 hover:text-gold-300 font-semibold transition-colors"
+            className="flex items-center gap-1 text-[11px] text-coral-500 hover:text-coral-600 font-semibold transition-colors"
           >
             <Sparkles className="h-3 w-3" />
             Re-transcribe
@@ -104,15 +104,15 @@ export default function WordsPanel() {
       {/* Segments List */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {segments.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-64 text-center border border-dashed border-stone-800 rounded-2xl p-6">
-            <Sparkles className="h-8 w-8 text-gold-400 mb-2" />
+          <div className="flex flex-col items-center justify-center h-64 text-center border border-dashed border-ink-600 rounded-2xl p-6">
+            <Sparkles className="h-8 w-8 text-coral-500 mb-2" />
             <h3 className="text-sm font-semibold text-paper">No Captions Generated Yet</h3>
-            <p className="text-xs text-stone-400 mt-1 mb-4">
+            <p className="text-xs text-paper/75 mt-1 mb-4">
               Run speech recognition to generate word-level animated subtitles.
             </p>
             <button
               onClick={() => setIsWizardOpen(true)}
-              className="flex items-center gap-2 rounded-xl bg-gold-400 px-4 py-2 text-xs font-semibold text-ink-950 hover:bg-gold-300 transition-all shadow-glow"
+              className="flex items-center gap-2 rounded-xl bg-coral-400 px-4 py-2 text-xs font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Generate Auto Captions
@@ -135,27 +135,27 @@ export default function WordsPanel() {
 
       {/* Inline Word Edit Modal / Drawer */}
       {editingWord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-stone-800 bg-ink-800 p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-paper/30 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-ink-600 bg-ink-800 p-5 shadow-2xl">
             <h3 className="text-sm font-bold text-paper mb-3">Edit Word & Timestamp</h3>
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-stone-400 mb-1">
+                <label className="block text-[11px] uppercase tracking-wider text-paper/75 mb-1">
                   Word Text
                 </label>
                 <input
                   type="text"
                   value={editText}
                   onChange={(e) => setEditText(e.target.value)}
-                  className="w-full rounded-xl border border-stone-800 bg-ink-900 py-2 px-3 text-sm text-paper focus:border-gold-500 focus:outline-none"
+                  className="w-full rounded-xl border border-ink-600 bg-ink-900 py-2 px-3 text-sm text-paper focus:border-coral-500 focus:outline-none"
                   autoFocus
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] uppercase tracking-wider text-stone-400 mb-1">
+                  <label className="block text-[11px] uppercase tracking-wider text-paper/75 mb-1">
                     Start (sec)
                   </label>
                   <input
@@ -163,11 +163,11 @@ export default function WordsPanel() {
                     step="0.05"
                     value={editStart}
                     onChange={(e) => setEditStart(parseFloat(e.target.value) || 0)}
-                    className="w-full rounded-xl border border-stone-800 bg-ink-900 py-2 px-3 text-xs text-paper focus:border-gold-500 focus:outline-none"
+                    className="w-full rounded-xl border border-ink-600 bg-ink-900 py-2 px-3 text-xs text-paper focus:border-coral-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] uppercase tracking-wider text-stone-400 mb-1">
+                  <label className="block text-[11px] uppercase tracking-wider text-paper/75 mb-1">
                     End (sec)
                   </label>
                   <input
@@ -175,13 +175,13 @@ export default function WordsPanel() {
                     step="0.05"
                     value={editEnd}
                     onChange={(e) => setEditEnd(parseFloat(e.target.value) || 0)}
-                    className="w-full rounded-xl border border-stone-800 bg-ink-900 py-2 px-3 text-xs text-paper focus:border-gold-500 focus:outline-none"
+                    className="w-full rounded-xl border border-ink-600 bg-ink-900 py-2 px-3 text-xs text-paper focus:border-coral-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               {editError && (
-                <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-400">
+                <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-600">
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                   <span>{editError}</span>
                 </div>
@@ -195,7 +195,7 @@ export default function WordsPanel() {
                     setEditingWord(null);
                     saveToServer();
                   }}
-                  className="text-xs text-stone-400 hover:text-paper"
+                  className="text-xs text-paper/75 hover:text-paper"
                 >
                   {editingWord.word.enabled === false ? "Enable word" : "Disable word"}
                 </button>
@@ -204,14 +204,14 @@ export default function WordsPanel() {
                   <button
                     type="button"
                     onClick={() => setEditingWord(null)}
-                    className="rounded-lg border border-stone-800 px-3 py-1.5 text-xs text-stone-400 hover:bg-stone-800"
+                    className="rounded-lg border border-ink-600 px-3 py-1.5 text-xs text-paper/75 hover:bg-ink-600"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleSaveWordEdit}
-                    className="rounded-lg bg-gold-400 px-4 py-1.5 text-xs font-semibold text-ink-950 hover:bg-gold-300"
+                    className="rounded-lg bg-coral-400 px-4 py-1.5 text-xs font-semibold text-cream hover:bg-coral-300"
                   >
                     Save
                   </button>
@@ -266,8 +266,8 @@ const SegmentCard = memo(function SegmentCard({
         onClick={() => setCurrentTime(seg.startTime)}
         className={`rounded-2xl border p-3 transition-all cursor-pointer ${
           isCurrentSeg
-            ? "border-gold-500/60 bg-ink-700 shadow-glow"
-            : "border-stone-800/80 bg-ink-700 hover:border-stone-700"
+            ? "border-coral-500/60 bg-ink-700 shadow-glow"
+            : "border-ink-600/80 bg-ink-700 hover:border-ink-500"
         } ${!seg.enabled ? "opacity-40" : ""}`}
       >
         <div className="flex items-start justify-between gap-2">
@@ -283,9 +283,9 @@ const SegmentCard = memo(function SegmentCard({
                     onClick={(e) => onEditWord(seg.id, w, e)}
                     className={`rounded-lg px-2 py-1 text-xs font-medium transition-all ${
                       isCurrentWord
-                        ? "bg-gold-400 text-ink-950 font-bold shadow-glow scale-105"
-                        : "bg-ink-700 text-stone-200 hover:bg-stone-700 hover:text-paper"
-                    } ${w.enabled === false ? "line-through text-stone-500" : ""}`}
+                        ? "bg-coral-400 text-cream font-bold shadow-glow scale-105"
+                        : "bg-ink-700 text-paper hover:bg-ink-500 hover:text-paper"
+                    } ${w.enabled === false ? "line-through text-paper/60" : ""}`}
                   >
                     {w.word}
                   </span>
@@ -299,7 +299,7 @@ const SegmentCard = memo(function SegmentCard({
                         saveToServer();
                       }}
                       title="Split line here"
-                      className="h-4 w-1.5 mx-0.5 rounded bg-transparent hover:bg-gold-400 transition-colors"
+                      className="h-4 w-1.5 mx-0.5 rounded bg-transparent hover:bg-coral-400 transition-colors"
                     />
                   )}
                 </div>
@@ -315,11 +315,11 @@ const SegmentCard = memo(function SegmentCard({
               saveToServer();
             }}
             className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-              seg.enabled ? "bg-gold-400" : "bg-stone-800"
+              seg.enabled ? "bg-coral-400" : "bg-ink-500"
             }`}
           >
             <span
-              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-ink-950 shadow ring-0 transition duration-200 ease-in-out ${
+              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-cream shadow ring-0 transition duration-200 ease-in-out ${
                 seg.enabled ? "translate-x-4" : "translate-x-0"
               }`}
             />
@@ -327,7 +327,7 @@ const SegmentCard = memo(function SegmentCard({
         </div>
 
         {/* Timing line */}
-        <div className="mt-2 flex items-center justify-between text-[11px] text-stone-500">
+        <div className="mt-2 flex items-center justify-between text-[11px] text-paper/60">
           <span className="font-mono">
             {seg.startTime.toFixed(1)}s - {seg.endTime.toFixed(1)}s
           </span>
@@ -336,7 +336,7 @@ const SegmentCard = memo(function SegmentCard({
               e.stopPropagation();
               setCurrentTime(seg.startTime);
             }}
-            className="text-stone-400 hover:text-gold-400 transition-colors"
+            className="text-paper/75 hover:text-coral-500 transition-colors"
           >
             <Volume2 className="h-3 w-3" />
           </button>
@@ -351,7 +351,7 @@ const SegmentCard = memo(function SegmentCard({
               mergeAdjacentSegments(segIdx);
               saveToServer();
             }}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] text-stone-500 hover:text-gold-400 hover:bg-stone-800/80 transition-all"
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] text-paper/60 hover:text-coral-500 hover:bg-ink-600/80 transition-all"
           >
             <ArrowDown className="h-2.5 w-2.5" />
             <span>merge</span>

@@ -33,7 +33,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Viral yellow-to-white subtitle style popularized by Alex Hormozi.",
-    previewBg: "from-yellow-900/40 to-ink-950",
+    previewBg: "from-yellow-900/40 to-[#0E1F1D]",
   },
   {
     id: "outline_depth",
@@ -46,7 +46,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Bold cinematic outline with high-contrast active word glow.",
-    previewBg: "from-gold-900/40 to-ink-950",
+    previewBg: "from-coral-900/40 to-[#0E1F1D]",
   },
   {
     id: "pixel_depth",
@@ -59,7 +59,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Punchy cyber/gaming style with neon cyan highlight.",
-    previewBg: "from-pink-900/40 to-ink-950",
+    previewBg: "from-pink-900/40 to-[#0E1F1D]",
   },
   {
     id: "flank",
@@ -72,7 +72,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "auto",
     description: "Sleek, modern minimalist look for talking-head reels.",
-    previewBg: "from-blue-900/40 to-ink-950",
+    previewBg: "from-blue-900/40 to-[#0E1F1D]",
   },
   {
     id: "punchy",
@@ -85,7 +85,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "High-voltage energetic display captions with explosive color contrast.",
-    previewBg: "from-amber-900/40 to-ink-950",
+    previewBg: "from-amber-900/40 to-[#0E1F1D]",
   },
   {
     id: "minimalist",
@@ -99,7 +99,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 75,
     textCase: "sentence",
     description: "Clean dark semi-transparent box with crisp white sentence-case typography.",
-    previewBg: "from-stone-800/60 to-ink-950",
+    previewBg: "from-ink-600/60 to-[#0E1F1D]",
   },
   {
     id: "neon_glow",
@@ -112,7 +112,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Electric pink & cyan street-marker glow with deep purple outline.",
-    previewBg: "from-purple-900/40 to-ink-950",
+    previewBg: "from-purple-900/40 to-[#0E1F1D]",
   },
   {
     id: "beast_mode",
@@ -125,7 +125,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Chunky cartoon captions with a loud green active word.",
-    previewBg: "from-green-900/40 to-ink-950",
+    previewBg: "from-green-900/40 to-[#0E1F1D]",
   },
   {
     id: "comic_pop",
@@ -138,7 +138,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Comic-book yellow with red punch words for funny edits.",
-    previewBg: "from-red-900/40 to-ink-950",
+    previewBg: "from-red-900/40 to-[#0E1F1D]",
   },
   {
     id: "clean_pro",
@@ -151,7 +151,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "auto",
     description: "Friendly, polished look for podcasts and explainers.",
-    previewBg: "from-yellow-900/30 to-ink-950",
+    previewBg: "from-yellow-900/30 to-[#0E1F1D]",
   },
   {
     id: "hindi_bold",
@@ -164,7 +164,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "auto",
     description: "Built for Hindi/Hinglish — renders Devanagari and Latin cleanly.",
-    previewBg: "from-orange-900/40 to-ink-950",
+    previewBg: "from-orange-900/40 to-[#0E1F1D]",
   },
   {
     id: "sports_hype",
@@ -177,7 +177,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Fast, sporty uppercase with a hot red highlight.",
-    previewBg: "from-rose-900/40 to-ink-950",
+    previewBg: "from-rose-900/40 to-[#0E1F1D]",
   },
   {
     id: "heavy_hitter",
@@ -190,7 +190,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Ultra-heavy motivational captions with lime pop.",
-    previewBg: "from-lime-900/40 to-ink-950",
+    previewBg: "from-lime-900/40 to-[#0E1F1D]",
   },
   {
     id: "street_sign",
@@ -203,7 +203,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Urban signage vibe with indigo outline.",
-    previewBg: "from-indigo-900/40 to-ink-950",
+    previewBg: "from-indigo-900/40 to-[#0E1F1D]",
   },
   {
     id: "retro_80s",
@@ -216,7 +216,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Synthwave pink with warm gold active words.",
-    previewBg: "from-fuchsia-900/40 to-ink-950",
+    previewBg: "from-fuchsia-900/40 to-[#0E1F1D]",
   },
   {
     id: "tactical",
@@ -229,7 +229,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Military stencil for gaming and action clips.",
-    previewBg: "from-emerald-900/40 to-ink-950",
+    previewBg: "from-emerald-900/40 to-[#0E1F1D]",
   },
   {
     id: "bubble_gum",
@@ -242,7 +242,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "Soft, rounded and cute — great for lifestyle reels.",
-    previewBg: "from-pink-900/40 to-ink-950",
+    previewBg: "from-pink-900/40 to-[#0E1F1D]",
   },
   {
     id: "news_flash",
@@ -256,7 +256,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 90,
     textCase: "uppercase",
     description: "Breaking-news slab type on a solid red box.",
-    previewBg: "from-red-950/60 to-ink-950",
+    previewBg: "from-red-950/60 to-[#0E1F1D]",
   },
   {
     id: "sunset_script",
@@ -269,7 +269,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "auto",
     description: "Relaxed brush script for travel and vlog content.",
-    previewBg: "from-orange-900/40 to-ink-950",
+    previewBg: "from-orange-900/40 to-[#0E1F1D]",
   },
   {
     id: "arcade",
@@ -282,7 +282,7 @@ const PRESETS: StylePreset[] = [
     bgBoxOpacity: 0,
     textCase: "uppercase",
     description: "8-bit pixel captions for retro gaming edits.",
-    previewBg: "from-green-950/60 to-ink-950",
+    previewBg: "from-green-950/60 to-[#0E1F1D]",
   },
 ];
 
@@ -324,15 +324,15 @@ export default function StylePanel() {
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <div className="border-b border-stone-800/80 p-4">
+      <div className="border-b border-ink-600/80 p-4">
         <h2 className="text-base font-bold text-paper mb-2">Style</h2>
-        <div className="flex rounded-xl bg-ink-900 p-1 border border-stone-800">
+        <div className="flex rounded-xl bg-ink-900 p-1 border border-ink-600">
           <button
             onClick={() => setStyleScope("all")}
             className={`flex-1 rounded-lg py-1 text-xs font-semibold transition-all ${
               styleScope === "all"
-                ? "bg-gold-500/20 text-gold-400 border border-gold-500/30"
-                : "text-stone-400 hover:text-paper"
+                ? "bg-coral-500/20 text-coral-500 border border-coral-500/30"
+                : "text-paper/75 hover:text-paper"
             }`}
           >
             All captions
@@ -341,8 +341,8 @@ export default function StylePanel() {
             onClick={() => setStyleScope("current")}
             className={`flex-1 rounded-lg py-1 text-xs font-semibold transition-all ${
               styleScope === "current"
-                ? "bg-gold-500/20 text-gold-400 border border-gold-500/30"
-                : "text-stone-400 hover:text-paper"
+                ? "bg-coral-500/20 text-coral-500 border border-coral-500/30"
+                : "text-paper/75 hover:text-paper"
             }`}
           >
             Just this one
@@ -352,8 +352,8 @@ export default function StylePanel() {
 
       {/* Preset Cards Grid */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        <div className="text-xs font-semibold uppercase tracking-wider text-stone-400 flex items-center gap-1.5 mb-2">
-          <Sparkles className="h-3.5 w-3.5 text-gold-400" />
+        <div className="text-xs font-semibold uppercase tracking-wider text-paper/75 flex items-center gap-1.5 mb-2">
+          <Sparkles className="h-3.5 w-3.5 text-coral-500" />
           <span>AI Caption Styles</span>
         </div>
 
@@ -367,8 +367,8 @@ export default function StylePanel() {
                 onClick={() => handleSelectPreset(preset)}
                 className={`group relative flex flex-col overflow-hidden rounded-2xl border cursor-pointer transition-all ${
                   isSelected
-                    ? "border-gold-400 bg-ink-700 shadow-glow"
-                    : "border-stone-800 bg-ink-900 hover:border-stone-700"
+                    ? "border-coral-400 bg-ink-700 shadow-glow"
+                    : "border-ink-600 bg-ink-900 hover:border-ink-500"
                 }`}
               >
                 {/* Visual Typography Mockup Preview */}
@@ -390,17 +390,17 @@ export default function StylePanel() {
                   </div>
 
                   {isSelected && (
-                    <div className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-gold-400 text-ink-950">
+                    <div className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-coral-400 text-cream">
                       <Check className="h-3 w-3 stroke-[3]" />
                     </div>
                   )}
                 </div>
 
                 <div className="p-2.5">
-                  <div className="text-xs font-bold text-paper group-hover:text-gold-400 transition-colors">
+                  <div className="text-xs font-bold text-paper group-hover:text-coral-500 transition-colors">
                     {preset.name}
                   </div>
-                  <div className="text-[10px] text-stone-500 line-clamp-1 mt-0.5">
+                  <div className="text-[10px] text-paper/60 line-clamp-1 mt-0.5">
                     {preset.fontFamily}
                   </div>
                 </div>
