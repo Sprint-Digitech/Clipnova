@@ -48,5 +48,12 @@ export async function GET() {
         }
   );
 
-  return NextResponse.json({ requests });
+  // History: everyone the admin has allowed, most recent first
+  const allowed = await prisma.user.findMany({
+    where: { status: "APPROVED", role: "USER" },
+    orderBy: [{ approvedAt: "desc" }, { createdAt: "desc" }],
+    select: { id: true, email: true, name: true, approvedAt: true, deviceLabel: true, lastLoginAt: true },
+  });
+
+  return NextResponse.json({ requests, allowed });
 }

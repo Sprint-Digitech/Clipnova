@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, LogOut, RefreshCw, ShieldCheck, AlertCircle, Inbox } from "lucide-react";
+import { ChevronLeft, LogOut, RefreshCw, ShieldCheck, AlertCircle, Inbox, UserCheck } from "lucide-react";
 
 interface AccessRequest {
   id: string;
@@ -15,12 +15,22 @@ interface AccessRequest {
   requestedAt: string;
 }
 
+interface AllowedUser {
+  id: string;
+  email: string;
+  name: string | null;
+  approvedAt: string | null;
+  deviceLabel: string | null;
+  lastLoginAt: string | null;
+}
+
 const formatDate = (value: string) =>
   new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
   const router = useRouter();
   const [requests, setRequests] = useState<AccessRequest[]>([]);
+  const [allowed, setAllowed] = useState<AllowedUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +44,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
       }
       const data = await res.json();
       setRequests(data.requests || []);
+      setAllowed(data.allowed || []);
       setError(null);
     } catch {
       setError("Could not load requests. Check that the server is running.");
@@ -154,8 +165,12 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                   </div>
                   {r.name && <div className="truncate text-sm text-paper/75">{r.email}</div>}
                   <div className="mt-1 text-xs text-paper/60">
-                    {r.kind === "DEVICE" && r.currentDevice ? `${r.currentDevice} → ` : ""}
-                    {r.device || "Unknown device"} · {formatDate(r.requestedAt)}
+                    {r.kind === "DEVICE" && r.currentDevice
+                      ? r.currentDevice === r.device
+                        ? `Another ${r.device} (different computer or browser profile)`
+                        : `${r.currentDevice} → ${r.device || "Unknown device"}`
+                      : r.device || "Unknown device"}{" "}
+                    · {formatDate(r.requestedAt)}
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-2">
@@ -176,6 +191,45 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* History of allowed accounts */}
+        <h2 className="mb-3 mt-10 flex items-center gap-2 text-base font-bold">
+          <UserCheck className="h-4 w-4 text-coral-500" />
+          Allowed users
+          <span className="rounded-full bg-ink-400 px-2 py-0.5 text-xs font-bold text-cream">{allowed.length}</span>
+        </h2>
+        {allowed.length === 0 ? (
+          <div className="flex items-center gap-2 rounded-2xl border border-dashed border-ink-500 bg-ink-800 p-6 text-sm text-paper/60">
+            <Inbox className="h-4 w-4" />
+            {loading ? "Loading..." : "You haven't allowed anyone yet."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-ink-600 bg-ink-700 shadow-card">
+            <table className="w-full min-w-[560px] text-left text-sm">
+              <thead className="border-b border-ink-600 text-xs uppercase tracking-wider text-paper/60">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Email</th>
+                  <th className="px-4 py-3 font-semibold">Allowed on</th>
+                  <th className="px-4 py-3 font-semibold">Device</th>
+                  <th className="px-4 py-3 font-semibold">Last sign-in</th>
+                </tr>
+              </thead>
+              <tbody>
+                {allowed.map((u) => (
+                  <tr key={u.id} className="border-b border-ink-600/60 last:border-0">
+                    <td className="px-4 py-3">
+                      <div className="font-medium">{u.email}</div>
+                      {u.name && <div className="text-xs text-paper/60">{u.name}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-paper/75">{u.approvedAt ? formatDate(u.approvedAt) : "—"}</td>
+                    <td className="px-4 py-3 text-xs text-paper/75">{u.deviceLabel || "Not signed in yet"}</td>
+                    <td className="px-4 py-3 text-xs text-paper/75">{u.lastLoginAt ? formatDate(u.lastLoginAt) : "Never"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </main>

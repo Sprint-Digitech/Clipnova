@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { uploadVideoInChunks } from "@/lib/uploadClient";
 import {
   Video,
   Plus,
@@ -154,25 +155,22 @@ export default function DashboardPage() {
       }
 
       const { project } = await projectRes.json();
-      setUploadProgress(30);
-      setUploadStatus("Uploading & analyzing video with FFmpeg...");
+      setUploadProgress(5);
+      setUploadStatus("Uploading video...");
 
-      // 2. Upload video file
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-
-      const uploadRes = await fetch(`/api/projects/${project.id}/upload`, {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!uploadRes.ok) {
-        const errData = await uploadRes.json().catch(() => ({}));
+      // 2. Upload the video in pieces (works through tunnels with request size limits)
+      try {
+        await uploadVideoInChunks(project.id, selectedFile, (pct) => {
+          setUploadProgress(5 + Math.round(pct * 0.85));
+          if (pct === 100) setUploadStatus("Analyzing video with FFmpeg...");
+        });
+      } catch (uploadErr) {
+        // Don't leave an empty project behind
         await fetch(`/api/projects/${project.id}`, { method: "DELETE" }).catch(() => {});
-        throw new Error(errData.error || "Video upload failed");
+        throw uploadErr;
       }
 
-      setUploadProgress(90);
+      setUploadProgress(95);
       setUploadStatus("Finalizing studio workspace...");
 
       // Short delay for smooth progress

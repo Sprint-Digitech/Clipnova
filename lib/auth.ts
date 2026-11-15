@@ -5,7 +5,20 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import prisma from "@/lib/db";
 
-const JWT_SECRET = process.env.JWT_SECRET || "clipcaption-ai-editor-secret-2026-key";
+const DEV_FALLBACK_SECRET = "clipcaption-ai-editor-dev-only-secret";
+
+/**
+ * The signing secret must come from the environment in production: this repository
+ * is public, so a built-in fallback would let anyone forge session tokens.
+ */
+function jwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (secret && secret.length >= 16) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET is not set (or shorter than 16 characters). Add it to the environment variables.");
+  }
+  return DEV_FALLBACK_SECRET;
+}
 const COOKIE_NAME = "clipcaption_session";
 const DEVICE_COOKIE_NAME = "clipcaption_device";
 
@@ -47,12 +60,12 @@ export function signToken(user: { id: string; email: string; name?: string | nul
     name: user.name ?? null,
     sid: sessionId,
   };
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign(payload, jwtSecret(), { expiresIn: "7d" });
 }
 
 export function verifyToken(token: string): TokenPayload | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as TokenPayload;
+    return jwt.verify(token, jwtSecret()) as TokenPayload;
   } catch {
     return null;
   }

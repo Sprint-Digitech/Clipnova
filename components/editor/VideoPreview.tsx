@@ -3,6 +3,7 @@
 import { useRef, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore } from "@/stores/useEditorStore";
+import { uploadVideoInChunks } from "@/lib/uploadClient";
 import { Play, Pause, Volume2, VolumeX, UploadCloud, X, Maximize2 } from "lucide-react";
 import {
   BOX_PADDING,
@@ -172,13 +173,7 @@ export default function VideoPreview() {
     setIsUploading(true);
     setUploadError(null);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch(`/api/projects/${projectId}/upload`, { method: "POST", body: formData });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Video upload failed");
-      }
+      await uploadVideoInChunks(projectId, file);
       window.location.reload();
     } catch (err: any) {
       setUploadError(err.message);

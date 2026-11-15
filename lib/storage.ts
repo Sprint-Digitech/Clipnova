@@ -90,6 +90,37 @@ export const StorageService = {
     };
   },
 
+  /**
+   * Move a fully received upload (assembled from chunks in the temp folder) into
+   * the uploads folder under a random safe name.
+   */
+  async adoptUpload(tempPath: string, originalName: string, mimeType: string): Promise<StoredFile> {
+    if (!ALLOWED_VIDEO_TYPES.includes(mimeType)) {
+      throw new Error(`Unsupported media type: ${mimeType}`);
+    }
+    if (!validateSafePath(TEMP_DIR, tempPath)) {
+      throw new Error("Invalid upload path");
+    }
+
+    const { size } = await fs.stat(tempPath);
+    if (size > MAX_FILE_SIZE) {
+      throw new Error(`File exceeds maximum size limit of 500MB`);
+    }
+
+    const safeName = sanitizeFilename(originalName);
+    const absolutePath = path.join(UPLOAD_DIR, safeName);
+    await fs.rename(tempPath, absolutePath);
+
+    return {
+      filename: safeName,
+      originalName,
+      size,
+      mimeType,
+      absolutePath,
+      publicUrl: `/uploads/${safeName}`,
+    };
+  },
+
   getUploadPath(filename: string): string {
     const fullPath = path.join(UPLOAD_DIR, path.basename(filename));
     return fullPath;
