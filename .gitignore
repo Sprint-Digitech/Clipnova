@@ -12,7 +12,8 @@ out/
 build/
 dist/
 
-# Environment Variables
+# Environment Variables (secrets: never commit; see .env.example)
+.env
 .env*.local
 
 # Temporary files
@@ -43,3 +44,9 @@ ENV/
 # OS Files
 .DS_Store
 Thumbs.db
+
+# FFmpeg binaries are >100MB (GitHub limit); install with scripts/setup-ffmpeg.ps1
+bin/*.exe
+
+# TypeScript incremental build cache
+*.tsbuildinfo

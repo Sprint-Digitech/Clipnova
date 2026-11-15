@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Video, Lock, Mail, User, ArrowRight, AlertCircle } from "lucide-react";
+import { Video, Lock, Mail, User, ArrowRight, AlertCircle, Clock } from "lucide-react";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -11,6 +11,7 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -31,7 +32,13 @@ export default function RegisterPage() {
         throw new Error(data.error || "Failed to register");
       }
 
-      router.push("/dashboard");
+      if (data.pending) {
+        setNotice(data.message);
+        setPassword("");
+        return;
+      }
+
+      router.push(data.user?.role === "ADMIN" ? "/admin" : "/dashboard");
       router.refresh();
     } catch (err: any) {
       setError(err.message);
@@ -53,6 +60,13 @@ export default function RegisterPage() {
           </h1>
           <p className="mt-1 text-sm text-paper/75">Deploy your self-hosted AI video creator</p>
         </div>
+
+        {notice && (
+          <div className="mb-6 flex items-start gap-2 rounded-lg border border-coral-300 bg-coral-50 p-3 text-sm text-coral-700">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
 
         {error && (
           <div className="mb-6 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600">

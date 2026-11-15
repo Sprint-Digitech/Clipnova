@@ -3,18 +3,20 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Sparkles, Video, Lock, Mail, ArrowRight, AlertCircle } from "lucide-react";
+import { Video, Lock, Mail, ArrowRight, AlertCircle, Clock } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setLoading(true);
 
     try {
@@ -27,10 +29,15 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (!res.ok) {
+        // Waiting for the admin (new account or new device) is not an error
+        if (data.code === "PENDING_APPROVAL" || data.code === "DEVICE_APPROVAL_REQUIRED") {
+          setNotice(data.error);
+          return;
+        }
         throw new Error(data.error || "Failed to log in");
       }
 
-      router.push("/dashboard");
+      router.push(data.user?.role === "ADMIN" ? "/admin" : "/dashboard");
       router.refresh();
     } catch (err: any) {
       setError(err.message);
@@ -52,6 +59,13 @@ export default function LoginPage() {
           </h1>
           <p className="mt-1 text-sm text-paper/75">Sign in to your self-hosted video studio</p>
         </div>
+
+        {notice && (
+          <div className="mb-6 flex items-start gap-2 rounded-lg border border-coral-300 bg-coral-50 p-3 text-sm text-coral-700">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
 
         {error && (
           <div className="mb-6 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600">

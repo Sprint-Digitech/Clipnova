@@ -12,9 +12,26 @@ model User {
   email        String    @unique
   name         String?
   passwordHash String
+  role         String    @default("USER")    // USER | ADMIN (ADMIN_EMAILS in .env are promoted automatically)
+  status       String    @default("PENDING") // PENDING | APPROVED | REJECTED; only APPROVED users can sign in
+  approvedAt   DateTime?
+
+  // One account = one device. deviceId is the approved device; a sign-in from any
+  // other device is parked in pendingDevice* until an admin approves it.
+  deviceId           String?
+  deviceLabel        String?
+  pendingDeviceId    String?
+  pendingDeviceLabel String?
+  pendingDeviceAt    DateTime?
+  // Only the most recent sign-in stays valid (one active session at a time)
+  activeSessionId    String?
+  lastLoginAt        DateTime?
+
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   projects     Project[]
+
+  @@index([status])
 }
 
 model Project {

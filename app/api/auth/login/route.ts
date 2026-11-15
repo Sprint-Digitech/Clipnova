@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
-import { verifyPassword, signToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { verifyPassword } from "@/lib/auth";
+import { completeSignIn } from "@/lib/signin";
 
 export async function POST(req: NextRequest) {
   try {
@@ -25,23 +26,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
-    const token = signToken(user);
-
-    const response = NextResponse.json({
-      user: { id: user.id, email: user.email, name: user.name },
-    });
-
-    response.cookies.set({
-      name: AUTH_COOKIE_NAME,
-      value: token,
-      httpOnly: true,
-      secure: false, // Allows session cookies over http://localhost:3000
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
-      path: "/",
-    });
-
-    return response;
+    return completeSignIn(req, user);
   } catch (error: any) {
     console.error("Login error:", error);
     return NextResponse.json({ error: "Internal server error." }, { status: 500 });

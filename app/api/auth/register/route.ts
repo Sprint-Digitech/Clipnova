@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
-import { hashPassword, signToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { describeDevice, getOrCreateDeviceId, hashPassword, isAdminEmail, setDeviceCookie } from "@/lib/auth";
+import { completeSignIn } from "@/lib/signin";
 
 export async function POST(req: NextRequest) {
   try {
@@ -28,31 +29,35 @@ export async function POST(req: NextRequest) {
     }
 
     const passwordHash = await hashPassword(password);
+    const admin = isAdminEmail(normalizedEmail);
+    const { deviceId, isNew } = await getOrCreateDeviceId();
 
     const user = await prisma.user.create({
       data: {
         email: normalizedEmail,
         name: typeof name === "string" && name.trim() ? name.trim() : null,
         passwordHash,
+        role: admin ? "ADMIN" : "USER",
+        status: admin ? "APPROVED" : "PENDING",
+        approvedAt: admin ? new Date() : null,
+        // The device used to register is the one the admin approves along with the account
+        deviceId: admin ? null : deviceId,
+        deviceLabel: admin ? null : describeDevice(req.headers.get("user-agent")),
       },
     });
 
-    const token = signToken(user);
+    if (admin) {
+      return completeSignIn(req, user);
+    }
 
-    const response = NextResponse.json({
-      user: { id: user.id, email: user.email, name: user.name },
-    });
-
-    response.cookies.set({
-      name: AUTH_COOKIE_NAME,
-      value: token,
-      httpOnly: true,
-      secure: false, // Allows session cookies over http://localhost:3000
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
-      path: "/",
-    });
-
+    const response = NextResponse.json(
+      {
+        pending: true,
+        message: "Your request has been sent to the admin. You can sign in once it is approved.",
+      },
+      { status: 202 }
+    );
+    if (isNew) setDeviceCookie(response, deviceId);
     return response;
   } catch (error: any) {
     console.error("Register error:", error);

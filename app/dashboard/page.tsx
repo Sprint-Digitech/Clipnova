@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Search,
+  ShieldCheck,
 } from "lucide-react";
 
 interface Project {
@@ -37,6 +38,7 @@ interface User {
   id: string;
   email: string;
   name: string | null;
+  role?: "USER" | "ADMIN";
 }
 
 export default function DashboardPage() {
@@ -214,6 +216,15 @@ export default function DashboardPage() {
           <div className="flex items-center gap-4">
             {user && (
               <div className="flex items-center gap-3">
+                {user.role === "ADMIN" && (
+                  <Link
+                    href="/admin"
+                    className="flex items-center gap-1.5 rounded-lg border border-coral-300 bg-coral-50 px-3 py-1.5 text-xs font-semibold text-coral-700 hover:bg-coral-100 transition-colors"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Admin
+                  </Link>
+                )}
                 <div className="flex items-center gap-2 rounded-lg bg-ink-700 border border-ink-600 px-3 py-1.5 text-xs text-paper">
                   <div className="h-2 w-2 rounded-full bg-coral-400 animate-pulse" />
                   <span>{user.name || user.email}</span>

@@ -81,7 +81,11 @@ An open-source, self-hosted web-based AI video editor inspired by **ClipCaption*
 ### Prerequisites
 - **Node.js**: `v18.0.0` or higher (`v24.14.1` recommended)
 - **Python**: `3.10` or higher (`3.13` verified)
-- **FFmpeg & FFprobe**: Bundled in `./bin/ffmpeg.exe` and `./bin/ffprobe.exe` (or in system `PATH`)
+- **FFmpeg & FFprobe** in `./bin/ffmpeg.exe` and `./bin/ffprobe.exe`. They are not stored in git (each is over GitHub's 100 MB limit); install them with:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\setup-ffmpeg.ps1
+  ```
+- **Environment**: copy `.env.example` to `.env` and fill in the values (`.env` holds secrets and is not committed).
 
 ### 1. Install Node Dependencies
 ```bash
