@@ -50,3 +50,4 @@ bin/*.exe
 
 # TypeScript incremental build cache
 *.tsbuildinfo
+worker/models/

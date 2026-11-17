@@ -1,4 +1,7 @@
 import { create } from "zustand";
+import { VideoEditConfig, defaultVideoEdit, normalizeVideoEdit, audioFxKey } from "@/lib/videoEdit";
+
+export type { VideoEditConfig } from "@/lib/videoEdit";
 
 export interface Word {
   id: string;
@@ -58,6 +61,17 @@ export interface AudioConfig {
   autoDucking: boolean; // Lower music when speech active
 }
 
+/** Processed clip audio (vocal remover / noise reduction); runtime only, never saved. */
+export interface AudioFxState {
+  key: string | null;
+  status: "idle" | "processing" | "ready" | "error";
+  progress: number;
+  url: string | null;
+  error: string | null;
+}
+
+export type VideoTool = "crop" | "logo" | null;
+
 interface EditorState {
   // Project Info
   projectId: string;
@@ -91,6 +105,12 @@ interface EditorState {
   // Audio Mixing
   audio: AudioConfig;
 
+  // Video edits (Video panel)
+  video: VideoEditConfig;
+  /** On-preview editing tool (crop box / logo box) */
+  videoTool: VideoTool;
+  audioFx: AudioFxState;
+
   // Undo / Redo
   history: CaptionSegment[][];
   future: CaptionSegment[][];
@@ -116,6 +136,10 @@ interface EditorState {
   applyPreset: (presetId: string, partial: Partial<CaptionStyle>) => void;
   updateHook: (partial: Partial<HookConfig>) => void;
   updateAudio: (partial: Partial<AudioConfig>) => void;
+  updateVideo: (partial: Partial<VideoEditConfig>) => void;
+  setVideoTool: (tool: VideoTool) => void;
+  /** Start / look up the processed audio the current vocal remover + noise settings need. */
+  syncAudioFx: () => Promise<void>;
   undo: () => void;
   redo: () => void;
   /** Schedule a debounced save of captions + editor state. */
@@ -146,12 +170,13 @@ export const defaultStyle: CaptionStyle = {
   positionY: 75,
 };
 
+// Off by default: the hook opener (and its shutter SFX) is only added when the user turns it on
 export const defaultHook: HookConfig = {
-  enabled: true,
+  enabled: false,
   style: "knockout",
   text: "STOP SCROLLING!",
   snappyStart: true,
-  shutterSound: true,
+  shutterSound: false,
 };
 
 export const defaultAudio: AudioConfig = {
@@ -160,6 +185,9 @@ export const defaultAudio: AudioConfig = {
   musicVolume: 0.35,
   autoDucking: true,
 };
+
+const idleAudioFx: AudioFxState = { key: null, status: "idle", progress: 0, url: null, error: null };
+let audioFxPoll: ReturnType<typeof setTimeout> | null = null;
 
 const SAVE_DEBOUNCE_MS = 600;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -215,6 +243,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   style: defaultStyle,
   hook: defaultHook,
   audio: defaultAudio,
+  video: defaultVideoEdit,
+  videoTool: null,
+  audioFx: idleAudioFx,
   history: [],
   future: [],
 
@@ -259,9 +290,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       style: savedState?.style ? { ...defaultStyle, ...savedState.style } : defaultStyle,
       hook: savedState?.hook ? { ...defaultHook, ...savedState.hook } : defaultHook,
       audio: savedState?.audio ? { ...defaultAudio, ...savedState.audio } : defaultAudio,
+      video: normalizeVideoEdit(savedState?.video),
+      videoTool: null,
+      audioFx: idleAudioFx,
       history: [],
       future: [],
     });
+    if (audioFxPoll) {
+      clearTimeout(audioFxPoll);
+      audioFxPoll = null;
+    }
+    get().syncAudioFx();
   },
 
   setCurrentTime: (t) => {
@@ -573,6 +612,79 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }));
   },
 
+  updateVideo: (partial) => {
+    set((state) => ({ video: normalizeVideoEdit({ ...state.video, ...partial }) }));
+  },
+
+  setVideoTool: (tool) => set({ videoTool: tool }),
+
+  syncAudioFx: async () => {
+    const { projectId, video, audioFx } = get();
+    const key = audioFxKey(video);
+    if (!projectId || !key) {
+      if (audioFx.key !== null || audioFx.status !== "idle") set({ audioFx: idleAudioFx });
+      return;
+    }
+    if (audioFx.key === key && (audioFx.status === "processing" || audioFx.status === "ready")) return;
+
+    if (audioFxPoll) {
+      clearTimeout(audioFxPoll);
+      audioFxPoll = null;
+    }
+    set({ audioFx: { key, status: "processing", progress: 0, url: null, error: null } });
+
+    const stillCurrent = () => audioFxKey(get().video) === key && get().audioFx.key === key && get().projectId === projectId;
+    const fail = (message: string) => {
+      if (stillCurrent()) set({ audioFx: { key, status: "error", progress: 0, url: null, error: message } });
+    };
+    const apply = (job: any): boolean => {
+      if (!stillCurrent()) return true;
+      if (job.status === "COMPLETED" && job.outputPath) {
+        set({ audioFx: { key, status: "ready", progress: 100, url: job.outputPath, error: null } });
+        return true;
+      }
+      if (job.status === "FAILED" || job.status === "CANCELLED") {
+        fail(job.error || "Audio processing failed");
+        return true;
+      }
+      set({ audioFx: { key, status: "processing", progress: job.progress || 0, url: null, error: null } });
+      return false;
+    };
+
+    try {
+      const res = await fetch(`/api/projects/${projectId}/audio-fx`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vocalRemover: video.vocalRemover,
+          noiseReduction: video.noiseReduction,
+          noiseStrength: video.noiseStrength,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.job) throw new Error(data.error || `Could not start audio processing (${res.status})`);
+      if (apply(data.job)) return;
+
+      const jobId = data.job.id;
+      const poll = async () => {
+        audioFxPoll = null;
+        if (!stillCurrent()) return;
+        try {
+          const r = await fetch(`/api/jobs/${jobId}`);
+          if (!r.ok) throw new Error(`Status check failed (${r.status})`);
+          const { job } = await r.json();
+          if (apply(job)) return;
+        } catch (err) {
+          console.error("Audio processing poll error:", err);
+        }
+        if (stillCurrent()) audioFxPoll = setTimeout(poll, 1500);
+      };
+      audioFxPoll = setTimeout(poll, 1000);
+    } catch (err: any) {
+      fail(err.message || "Audio processing failed");
+    }
+  },
+
   undo: () => {
     const { history, segments, future } = get();
     if (history.length === 0) return;
@@ -629,10 +741,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const run = async () => {
       do {
         saveQueued = false;
-        const { projectId, segments, style, hook, audio } = get();
+        const { projectId, segments, style, hook, audio, video } = get();
         if (!projectId) return;
         await sendJson(`/api/projects/${projectId}`, "PATCH", {
-          editorState: { style, hook, audio },
+          editorState: { style, hook, audio, video },
         });
         // Nothing in the editor deletes every line, so an empty list means this tab
         // never loaded captions (e.g. it was opened before transcription finished).

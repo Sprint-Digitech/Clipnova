@@ -169,7 +169,7 @@ def active_word_at(words, t):
     return None
 
 
-def build_caption_events(segments, base_style, frame_w, frame_h, time_offset):
+def build_caption_events(segments, base_style, frame_w, frame_h, timing):
     """
     One Dialogue per (segment, active word) interval so exactly one word is
     highlighted at a time, matching the preview. A second layer underneath draws
@@ -241,8 +241,9 @@ def build_caption_events(segments, base_style, frame_w, frame_h, time_offset):
 
         box_opacity = num(style.get("bgBoxOpacity"), 0) / 100
         for a, b, idx in intervals:
-            start_cs = cs(a - time_offset)
-            end_cs = cs(b - time_offset)
+            # Source timeline -> export timeline (trim, snappy start, speed)
+            start_cs = cs(timing.to_out(a))
+            end_cs = min(cs(timing.to_out(b)), cs(timing.out_duration))
             if end_cs <= start_cs:
                 continue
             parts = []
@@ -306,7 +307,7 @@ def build_hook_event(hook, frame_w, frame_h):
     return (2, 0, cs(HOOK_DURATION), "Hook", f"{{{tags}}}{body}")
 
 
-def generate_ass_file(segments, style, hook, output_ass_path, frame_w, frame_h, time_offset=0.0):
+def generate_ass_file(segments, style, hook, output_ass_path, frame_w, frame_h, timing):
     margin = int(round(frame_w * CAPTION_MARGIN_PCT / 100))
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -324,7 +325,7 @@ Style: Hook,{HOOK_FONT},80,&H00FFFFFF,&H00FFFFFF,&H0015CCFA,&H00000000,-1,0,0,0,
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    events = build_caption_events(segments, style, frame_w, frame_h, time_offset)
+    events = build_caption_events(segments, style, frame_w, frame_h, timing)
     hook_event = build_hook_event(hook, frame_w, frame_h)
     if hook_event:
         events.append(hook_event)
@@ -397,6 +398,197 @@ def ffmpeg_filter_path(path):
     return path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
 
+# ---------------------------------------------------------------------------
+# Video edits (lib/videoEdit.ts holds the same geometry/timing for the preview)
+# ---------------------------------------------------------------------------
+MIN_SPEED, MAX_SPEED = 0.25, 4.0
+MIN_CLIP_DURATION = 0.5
+DEFAULT_LOGO = {"x": 0.68, "y": 0.04, "w": 0.28, "h": 0.08}
+
+
+def clampf(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
+def norm_rect(raw, default=None, min_size=0.02):
+    if not isinstance(raw, dict):
+        return default
+    w = clampf(num(raw.get("w"), 1), min_size, 1)
+    h = clampf(num(raw.get("h"), 1), min_size, 1)
+    return {
+        "x": clampf(num(raw.get("x"), 0), 0, 1 - w),
+        "y": clampf(num(raw.get("y"), 0), 0, 1 - h),
+        "w": w,
+        "h": h,
+    }
+
+
+def normalize_video_edit(raw):
+    """Same rules as normalizeVideoEdit() in lib/videoEdit.ts."""
+    v = raw if isinstance(raw, dict) else {}
+    rotation = v.get("rotation") if v.get("rotation") in (0, 90, 180, 270) else 0
+    crop = norm_rect(v.get("crop"))
+    if crop and crop["x"] <= 1e-4 and crop["y"] <= 1e-4 and crop["w"] >= 0.9999 and crop["h"] >= 0.9999:
+        crop = None
+    rc = v.get("removeColor") if isinstance(v.get("removeColor"), dict) else {}
+    color = str(rc.get("color") or "#00FF00")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        color = "#00FF00"
+    logo_raw = v.get("logo") if isinstance(v.get("logo"), dict) else {}
+    logo = dict(DEFAULT_LOGO)
+    logo.update({k: logo_raw[k] for k in ("x", "y", "w", "h") if k in logo_raw})
+    logo = norm_rect(logo, DEFAULT_LOGO, 0.01)
+    logo["enabled"] = bool(logo_raw.get("enabled"))
+    trim_start = max(0.0, num(v.get("trimStart"), 0))
+    trim_end = v.get("trimEnd")
+    trim_end = None if trim_end is None else (max(0.0, num(trim_end, 0)) or None)
+    if trim_end is not None and trim_end <= trim_start:
+        trim_end = None
+    return {
+        "fit": "fill" if v.get("fit") == "fill" else "fit",
+        "rotation": rotation,
+        "flipH": bool(v.get("flipH")),
+        "flipV": bool(v.get("flipV")),
+        "crop": crop,
+        "trimStart": trim_start,
+        "trimEnd": trim_end,
+        "speed": clampf(num(v.get("speed"), 1), MIN_SPEED, MAX_SPEED),
+        "opacity": clampf(num(v.get("opacity"), 100), 0, 100),
+        "removeColor": {
+            "enabled": bool(rc.get("enabled")),
+            "color": color,
+            "similarity": clampf(num(rc.get("similarity"), 30), 1, 100),
+            "smoothness": clampf(num(rc.get("smoothness"), 10), 0, 100),
+        },
+        "logo": logo,
+        "volume": clampf(num(v.get("volume"), 1), 0, 2),
+        "fadeIn": clampf(num(v.get("fadeIn"), 0), 0, 10),
+        "fadeOut": clampf(num(v.get("fadeOut"), 0), 0, 10),
+    }
+
+
+class ClipTiming:
+    """Same as clipTiming() in lib/videoEdit.ts."""
+
+    def __init__(self, edit, duration, snappy_start):
+        total = max(0.0, duration or 0.0)
+        trim_end = total if edit["trimEnd"] is None else min(edit["trimEnd"], total or edit["trimEnd"])
+        trim_start = min(edit["trimStart"], max(0.0, trim_end - MIN_CLIP_DURATION))
+        if trim_end <= trim_start:
+            trim_start, trim_end = 0.0, total
+        offset = SNAPPY_START_OFFSET if snappy_start else 0.0
+        self.trim_start = trim_start
+        self.trim_end = trim_end
+        self.effective_start = min(trim_start + offset, max(trim_start, trim_end - 0.1))
+        self.speed = edit["speed"] or 1.0
+        self.src_span = max(0.1, trim_end - self.effective_start)
+        self.out_duration = self.src_span / self.speed
+
+    def to_out(self, t):
+        return (t - self.effective_start) / self.speed
+
+
+def content_layout(edit, src_w, src_h, canvas_w, canvas_h):
+    """Same as contentLayout() in lib/videoEdit.ts (source px -> canvas px)."""
+    if edit["rotation"] in (90, 270):
+        o_w, o_h = src_h, src_w
+    else:
+        o_w, o_h = src_w, src_h
+    c = edit["crop"] or {"x": 0, "y": 0, "w": 1, "h": 1}
+    crop = {"x": c["x"] * o_w, "y": c["y"] * o_h, "w": max(1.0, c["w"] * o_w), "h": max(1.0, c["h"] * o_h)}
+    sx, sy = canvas_w / crop["w"], canvas_h / crop["h"]
+    scale = max(sx, sy) if edit["fit"] == "fill" else min(sx, sy)
+    w, h = crop["w"] * scale, crop["h"] * scale
+    return {"o_w": o_w, "o_h": o_h, "crop": crop, "w": w, "h": h}
+
+
+def even(v, minimum=2):
+    return max(minimum, int(round(v / 2.0)) * 2)
+
+
+def atempo_chain(speed):
+    """atempo accepts 0.5..2.0 per instance; chain for larger changes."""
+    parts = []
+    s = speed
+    while s > 2.0:
+        parts.append("atempo=2.0")
+        s /= 2.0
+    while s < 0.5:
+        parts.append("atempo=0.5")
+        s /= 0.5
+    if abs(s - 1.0) > 1e-4:
+        parts.append(f"atempo={s:.5f}")
+    return parts
+
+
+def build_video_chain(edit, info, out_w, out_h, fps, timing, ass_path):
+    """[0:v] -> [vout]: speed, rotate/flip, crop, fit/fill, colour key, opacity, logo, captions."""
+    lay = content_layout(edit, info["width"], info["height"], out_w, out_h)
+    filters = []
+
+    fg = ["setpts=(PTS-STARTPTS)/{:.6f}".format(timing.speed), f"fps={fps}"]
+    rot = edit["rotation"]
+    if rot == 90:
+        fg.append("transpose=clock")
+    elif rot == 270:
+        fg.append("transpose=cclock")
+    elif rot == 180:
+        fg += ["hflip", "vflip"]
+    if edit["flipH"]:
+        fg.append("hflip")
+    if edit["flipV"]:
+        fg.append("vflip")
+
+    if edit["crop"]:
+        c = lay["crop"]
+        max_w = int(lay["o_w"]) // 2 * 2
+        max_h = int(lay["o_h"]) // 2 * 2
+        cw = min(even(c["w"]), max_w)
+        ch = min(even(c["h"]), max_h)
+        cx = int(clampf(round(c["x"]), 0, lay["o_w"] - cw))
+        cy = int(clampf(round(c["y"]), 0, lay["o_h"] - ch))
+        fg.append(f"crop={cw}:{ch}:{cx}:{cy}")
+
+    dw, dh = even(lay["w"]), even(lay["h"])
+    fg.append(f"scale={dw}:{dh}:flags=lanczos,setsar=1")
+
+    rc = edit["removeColor"]
+    opacity = edit["opacity"] / 100.0
+    if rc["enabled"] or opacity < 0.999:
+        fg.append("format=rgba")
+        if rc["enabled"]:
+            fg.append(
+                "colorkey=color=0x{}:similarity={:.4f}:blend={:.4f}".format(
+                    rc["color"].lstrip("#").upper(), rc["similarity"] / 100.0, rc["smoothness"] / 100.0
+                )
+            )
+        if opacity < 0.999:
+            fg.append(f"colorchannelmixer=aa={opacity:.4f}")
+    filters.append("[0:v]" + ",".join(fg) + "[fg]")
+
+    # Black canvas at export size; content centred on it (negative offsets crop for "fill")
+    x = int(round((out_w - dw) / 2))
+    y = int(round((out_h - dh) / 2))
+    filters.append(f"color=c=black:s={out_w}x{out_h}:r={fps}:d={timing.out_duration + 1:.3f}[bg]")
+
+    post = [f"overlay=x={x}:y={y}:shortest=1", "format=yuv420p"]
+    logo = edit["logo"]
+    if logo["enabled"]:
+        lx = int(round(logo["x"] * out_w))
+        ly = int(round(logo["y"] * out_h))
+        lw = int(round(logo["w"] * out_w))
+        lh = int(round(logo["h"] * out_h))
+        # delogo needs the box strictly inside the frame
+        lx = int(clampf(lx, 1, out_w - 6))
+        ly = int(clampf(ly, 1, out_h - 6))
+        lw = int(clampf(lw, 4, out_w - 1 - lx))
+        lh = int(clampf(lh, 4, out_h - 1 - ly))
+        post.append(f"delogo=x={lx}:y={ly}:w={lw}:h={lh}")
+    post.append(f"subtitles='{ffmpeg_filter_path(ass_path)}':fontsdir='{ffmpeg_filter_path(FONTS_DIR)}'")
+    filters.append("[bg][fg]" + ",".join(post) + "[vout]")
+    return filters
+
+
 def render_final_video(video_path, captions_json_path, output_mp4_path, resolution="1080p", fps=30):
     log(f"Starting render for {video_path} -> {output_mp4_path}")
     report_progress(5, "Preparing render assets")
@@ -408,28 +600,35 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
     style = captions_data.get("style", {}) or {}
     hook = captions_data.get("hook", {}) or {}
     audio_cfg = captions_data.get("audio", {}) or {}
+    edit = normalize_video_edit(captions_data.get("video"))
+    processed_audio = captions_data.get("processedAudio")
+    if processed_audio and not os.path.isfile(processed_audio):
+        raise RuntimeError("Processed audio (vocal remover / noise reduction) is missing; toggle it again and wait")
 
     info = probe_video(video_path)
     src_w, src_h = info["width"], info["height"]
-    time_offset = SNAPPY_START_OFFSET if hook.get("snappyStart", False) else 0.0
-    out_duration = max(0.1, info["duration"] - time_offset)
+    timing = ClipTiming(edit, info["duration"], bool(hook.get("snappyStart", False)))
+    out_duration = timing.out_duration
     out_w, out_h = output_size(src_w, src_h, resolution)
 
     temp_ass = output_mp4_path + ".temp.ass"
-    generate_ass_file(segments, style, hook, temp_ass, src_w, src_h, time_offset)
+    generate_ass_file(segments, style, hook, temp_ass, src_w, src_h, timing)
 
     try:
         cmd = [FFMPEG_BIN, "-y", "-nostdin"]
-        if time_offset:
-            cmd += ["-ss", f"{time_offset}"]
-        cmd += ["-i", video_path]
+        seek = ["-ss", f"{timing.effective_start:.3f}", "-t", f"{timing.src_span:.3f}"]
+        cmd += seek + ["-i", video_path]
 
         hook_visible = bool(hook.get("enabled", False)) and bool(str(hook.get("text", "")).strip())
-        has_shutter = hook_visible and hook.get("shutterSound", True) and os.path.isfile(SHUTTER_SFX)
+        has_shutter = hook_visible and hook.get("shutterSound", False) and os.path.isfile(SHUTTER_SFX)
         music_path = resolve_music_path(audio_cfg.get("musicUrl"))
 
         input_idx = 1
-        shutter_idx = music_idx = None
+        shutter_idx = music_idx = voice_idx = None
+        if processed_audio:
+            cmd += seek + ["-i", processed_audio]
+            voice_idx = input_idx
+            input_idx += 1
         if has_shutter:
             cmd += ["-i", SHUTTER_SFX]
             shutter_idx = input_idx
@@ -439,20 +638,26 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
             music_idx = input_idx
             input_idx += 1
 
-        # Video chain: scale to export size, set fps, then burn subtitles (libass
-        # scales PlayRes coordinates to the output frame).
-        video_chain = (
-            f"[0:v]scale={out_w}:{out_h}:flags=lanczos,setsar=1,fps={fps},"
-            f"subtitles='{ffmpeg_filter_path(temp_ass)}':fontsdir='{ffmpeg_filter_path(FONTS_DIR)}'[vout]"
-        )
-        filters = [video_chain]
+        filters = build_video_chain(edit, info, out_w, out_h, fps, timing, temp_ass)
 
+        # Clip audio: original (or processed) track -> speed -> volume -> fades
+        has_voice = bool(processed_audio) or info["has_audio"]
+        ducking = bool(music_path) and has_voice and audio_cfg.get("autoDucking", True)
         mix_inputs = []
-        if info["has_audio"]:
-            if music_path and audio_cfg.get("autoDucking", True):
-                filters.append("[0:a]asplit=2[voice][duckkey]")
+        if has_voice:
+            src = f"[{voice_idx}:a]" if processed_audio else "[0:a]"
+            chain = ["asetpts=PTS-STARTPTS"] + atempo_chain(timing.speed)
+            if abs(edit["volume"] - 1.0) > 1e-4:
+                chain.append(f"volume={edit['volume']:.3f}")
+            if edit["fadeIn"] > 0:
+                chain.append(f"afade=t=in:st=0:d={min(edit['fadeIn'], out_duration):.3f}")
+            if edit["fadeOut"] > 0:
+                fo = min(edit["fadeOut"], out_duration)
+                chain.append(f"afade=t=out:st={max(0.0, out_duration - fo):.3f}:d={fo:.3f}")
+            if ducking:
+                filters.append(f"{src}{','.join(chain)},asplit=2[voice][duckkey]")
             else:
-                filters.append("[0:a]anull[voice]")
+                filters.append(f"{src}{','.join(chain)}[voice]")
             mix_inputs.append("[voice]")
         if has_shutter:
             filters.append(f"[{shutter_idx}:a]volume=1.0[sfx]")
@@ -462,8 +667,8 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
             filters.append(
                 f"[{music_idx}:a]atrim=0:{out_duration:.3f},asetpts=PTS-STARTPTS,volume={vol:.3f}[bgmraw]"
             )
-            if info["has_audio"] and audio_cfg.get("autoDucking", True):
-                # Lower the music whenever the original voice track is active
+            if ducking:
+                # Lower the music whenever the clip audio is active
                 filters.append(
                     "[bgmraw][duckkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[bgm]"
                 )

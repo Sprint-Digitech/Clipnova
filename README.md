@@ -35,14 +35,22 @@ An open-source, self-hosted web-based AI video editor inspired by **ClipCaption*
 7. **Audio Mixing & Enhancement**:
    - Royalty-free background music tracks with volume sliders.
    - Voice-aware auto-ducking (lowers background music during speech).
-8. **Multi-Track Synchronized Timeline**:
+8. **Video Tools (Video panel)** — previewed live and rendered identically in the export:
+   - *Fit / Fill* framing, *Rotate* 90°, *Flip* horizontal / vertical.
+   - *Crop* with an on-video crop box and aspect presets (Free, Original, 9:16, 1:1, 4:5, 16:9).
+   - *Trim* start/end and *Speed* 0.25x–4x (pitch preserved, captions stay in sync).
+   - *Opacity*, *Remove color* (chroma key / green screen, WebGL preview, FFmpeg `colorkey` export).
+   - *Remove logo* (mark the area on the video; FFmpeg `delogo` fills it from the surrounding pixels).
+   - *Vocal remover* (UVR MDX-Net Inst HQ 3 ONNX model) and *Reduce noise* (FFT denoiser tuned to the measured noise floor). Processed in the background, cached per video and setting.
+   - Clip audio *Volume* (0–200%) and *Fade in / out*.
+9. **Multi-Track Synchronized Timeline**:
    - Zoomable time ruler with playhead scrubbing locked to 60fps video transport.
    - Synchronized tracks: Captions track, SFX track, and Music track.
-9. **FFmpeg Video Export Engine**:
+10. **FFmpeg Video Export Engine**:
    - Compiles caption state into Advanced SubStation Alpha (`.ass`) karaoke subtitles (`{\k...}`).
    - Bakes subtitles and mixes audio tracks using `ffmpeg` with H.264 video and AAC audio encoding.
    - Live progress percentage streaming (0% - 100%) and direct one-click downloadable MP4 output.
-10. **Autosave & Undo/Redo**:
+11. **Autosave & Undo/Redo**:
     - Full undo/redo history stacks (`Ctrl+Z`, `Ctrl+Y`).
     - Debounced persistent autosave to database.
 
@@ -71,6 +79,8 @@ An open-source, self-hosted web-based AI video editor inspired by **ClipCaption*
            │    (faster-whisper, CPU/GPU)│
            │ 2. worker/render.py         │
            │    (FFmpeg, ASS Karaoke)    │
+           │ 3. worker/audio_fx.py       │
+           │    (vocal remover, denoise) │
            └─────────────────────────────┘
 ```
 
@@ -94,7 +104,7 @@ npm install
 
 ### 2. Install Python Dependencies
 ```bash
-python -m pip install faster-whisper ctranslate2 numpy
+python -m pip install faster-whisper ctranslate2 numpy onnxruntime
 # NVIDIA GPU acceleration (optional, recommended): CUDA 12 cuBLAS + cuDNN 9
 python -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 ```
@@ -102,6 +112,8 @@ python -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 Transcription uses Whisper **large-v3-turbo** by default (about 1.6 GB, downloaded on first use into the Hugging Face cache). It runs on the GPU when available (int8/float16, fits in 4 GB VRAM) and falls back to the CPU automatically. Optional environment variables:
 - `WHISPER_MODEL` – e.g. `small` for faster but less accurate transcription
 - `WHISPER_DEVICE` – `auto` (default), `cuda` or `cpu`
+
+The **Vocal remover** downloads its model (`UVR-MDX-NET-Inst_HQ_3.onnx`, about 65 MB) into `worker/models/` the first time it is used (not committed to git). It runs on the CPU via `onnxruntime`; roughly 2x real time on a typical laptop.
 
 ### 3. Configure Database
 By default, the application is pre-configured with local zero-setup SQLite (`file:./dev.db` in `prisma/dev.db`).

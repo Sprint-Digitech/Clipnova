@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore } from "@/stores/useEditorStore";
 import { uploadVideoInChunks } from "@/lib/uploadClient";
@@ -15,21 +15,46 @@ import {
   HOOK_PADDING,
   SHADOW_ALPHA,
   SHADOW_OFFSET,
-  SNAPPY_START_OFFSET,
   applyTextCase,
   captionFontWeight,
   hookAnimationState,
   styleUnit,
 } from "@/lib/captionLayout";
+import {
+  CROP_ASPECTS,
+  NormRect,
+  clipGainAt,
+  clipTiming,
+  contentLayout,
+  toExportTime,
+} from "@/lib/videoEdit";
+import ChromaKeyCanvas from "./ChromaKeyCanvas";
+import EditBox from "./EditBox";
+
+/** Clip timing for the current store state (read inside loops/handlers to avoid stale closures). */
+function currentTiming(mediaDuration?: number) {
+  const s = useEditorStore.getState();
+  return clipTiming(s.video, mediaDuration || s.duration, s.hook.snappyStart);
+}
 
 export default function VideoPreview() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const musicRef = useRef<HTMLAudioElement>(null);
+  const fxAudioRef = useRef<HTMLAudioElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const gainNodesRef = useRef(new WeakMap<HTMLMediaElement, GainNode>());
+  const lastGainRef = useRef(new WeakMap<HTMLMediaElement, number>());
+  const fxPlayPendingRef = useRef(false);
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+  const attachVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    setVideoEl(el);
+  }, []);
 
   const {
-    projectId, projectTitle, videoUrl, videoWidth, videoHeight, duration, currentTime, setCurrentTime, isPlaying, setIsPlaying, isPreviewMode, setIsPreviewMode, segments, activeSegmentId, activeWordId, style, hook, audio, updateStyle, saveToServer,
+    projectId, projectTitle, videoUrl, videoWidth, videoHeight, duration, currentTime, setCurrentTime, isPlaying, setIsPlaying, isPreviewMode, setIsPreviewMode, segments, activeSegmentId, activeWordId, style, hook, audio, updateStyle, saveToServer, video, videoTool, audioFx, updateVideo,
   } = useEditorStore(
     useShallow((s) => ({
       projectId: s.projectId,
@@ -52,6 +77,10 @@ export default function VideoPreview() {
       audio: s.audio,
       updateStyle: s.updateStyle,
       saveToServer: s.saveToServer,
+      video: s.video,
+      videoTool: s.videoTool,
+      audioFx: s.audioFx,
+      updateVideo: s.updateVideo,
     }))
   );
 
@@ -62,7 +91,7 @@ export default function VideoPreview() {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const timeOffset = hook.snappyStart ? SNAPPY_START_OFFSET : 0;
+  const fxActive = Boolean(audioFx.status === "ready" && audioFx.url);
 
   // Fit the frame (exact video aspect ratio) inside the available stage area.
   // The same <video> element is reused for preview mode, so playback never jumps.
@@ -96,10 +125,56 @@ export default function VideoPreview() {
     const music = musicRef.current;
     const video = videoRef.current;
     if (!music || !video) return;
-    const exportTime = Math.max(0, video.currentTime - timeOffset);
+    const exportTime = Math.max(0, toExportTime(video.currentTime, currentTiming(video.duration)));
     if (music.duration) music.currentTime = exportTime % music.duration;
     if (play) music.play().catch(() => {});
     else music.pause();
+  };
+
+  /**
+   * Route clip audio through Web Audio so volume can go above 100% and fades
+   * match the export. Created on the first play (needs a user gesture).
+   */
+  const ensureAudioGraph = () => {
+    if (!audioCtxRef.current) {
+      const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!Ctx) return null;
+      try {
+        audioCtxRef.current = new Ctx();
+      } catch {
+        return null;
+      }
+    }
+    const ctx = audioCtxRef.current!;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    for (const el of [videoRef.current, fxAudioRef.current]) {
+      if (!el || gainNodesRef.current.has(el)) continue;
+      try {
+        const source = ctx.createMediaElementSource(el);
+        const gain = ctx.createGain();
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        gainNodesRef.current.set(el, gain);
+        lastGainRef.current.delete(el); // re-apply the current gain on the new node
+        el.volume = 1;
+      } catch (err) {
+        console.warn("Web Audio routing unavailable:", err);
+      }
+    }
+    return ctx;
+  };
+
+  const setClipGain = (el: HTMLMediaElement | null, gain: number) => {
+    if (!el) return;
+    // Called every frame: only touch the audio graph when the value changes
+    if (Math.abs((lastGainRef.current.get(el) ?? -1) - gain) < 0.001) return;
+    lastGainRef.current.set(el, gain);
+    const node = gainNodesRef.current.get(el);
+    if (node && audioCtxRef.current) {
+      node.gain.setTargetAtTime(gain, audioCtxRef.current.currentTime, 0.015);
+    } else {
+      el.volume = Math.max(0, Math.min(1, gain));
+    }
   };
 
   // Sync video element with play/pause state
@@ -107,6 +182,15 @@ export default function VideoPreview() {
     const video = videoRef.current;
     if (!video) return;
     if (isPlaying) {
+      ensureAudioGraph();
+      // Playback stays inside the trimmed range
+      const timing = currentTiming(video.duration);
+      const pastEnd = timing.trimEnd > 0 && video.currentTime >= timing.trimEnd - 0.05;
+      if (video.currentTime < timing.trimStart - 0.05 || pastEnd) {
+        video.currentTime = timing.trimStart;
+        setCurrentTime(timing.trimStart);
+      }
+      video.playbackRate = timing.speed;
       video
         .play()
         .then(() => syncMusic(true))
@@ -116,6 +200,15 @@ export default function VideoPreview() {
       syncMusic(false);
     }
   }, [isPlaying]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = video.speed;
+  }, [video.speed]);
+
+  // A newly mounted processed-audio element joins the audio graph if it exists
+  useEffect(() => {
+    if (audioCtxRef.current) ensureAudioGraph();
+  }, [audioFx.url]);
 
   // Seek the video when time changes from elsewhere (timeline, word list, hotkeys)
   useEffect(() => {
@@ -140,8 +233,45 @@ export default function VideoPreview() {
     let animId: number;
 
     const updateLoop = () => {
-      if (videoRef.current && !videoRef.current.paused) {
-        setCurrentTime(videoRef.current.currentTime);
+      const v = videoRef.current;
+      if (v) {
+        const state = useEditorStore.getState();
+        const timing = currentTiming(v.duration);
+
+        if (!v.paused) {
+          // Stop at the trim end, like the exported clip
+          if (timing.trimEnd > 0 && v.currentTime >= timing.trimEnd - 0.01) {
+            v.pause();
+            v.currentTime = timing.trimEnd;
+            state.setIsPlaying(false);
+          }
+          setCurrentTime(v.currentTime);
+        }
+
+        // Clip volume + fades (export time based)
+        const gain = clipGainAt(state.video, toExportTime(v.currentTime, timing), timing.exportDuration);
+        const fx = fxAudioRef.current;
+        const useFx = Boolean(fx && state.audioFx.status === "ready" && state.audioFx.url);
+        setClipGain(v, useFx ? 0 : gain);
+
+        // Processed audio (vocal remover / noise reduction) follows the video
+        if (fx) {
+          setClipGain(fx, useFx ? gain : 0);
+          if (fx.playbackRate !== timing.speed) fx.playbackRate = timing.speed;
+          if (!useFx || v.paused) {
+            if (!fx.paused) fx.pause();
+          } else {
+            if (Math.abs(fx.currentTime - v.currentTime) > 0.2) fx.currentTime = v.currentTime;
+            if (fx.paused && !fxPlayPendingRef.current) {
+              fxPlayPendingRef.current = true;
+              fx.play()
+                .catch(() => {})
+                .finally(() => {
+                  fxPlayPendingRef.current = false;
+                });
+            }
+          }
+        }
       }
       animId = requestAnimationFrame(updateLoop);
     };
@@ -268,7 +398,8 @@ export default function VideoPreview() {
   };
 
   // Hook opener: first HOOK_DURATION seconds of the exported video
-  const hookTime = currentTime - timeOffset;
+  const timing = clipTiming(video, mediaDuration, hook.snappyStart);
+  const hookTime = toExportTime(currentTime, timing);
   const hookText = hook.text.trim();
   const showHook = hook.enabled && hookText.length > 0 && hookTime >= 0 && hookTime < HOOK_DURATION;
   const hookColors = HOOK_COLORS[hook.style] || HOOK_COLORS.knockout;
@@ -277,6 +408,42 @@ export default function VideoPreview() {
   const visibleWords = activeSegment ? activeSegment.words.filter((w) => w.enabled !== false && w.word.trim()) : [];
   const boxOpacity = (effectiveStyle.bgBoxOpacity ?? 0) / 100;
   const fontPx = ((effectiveStyle.fontSize || 72) * (effectiveStyle.overallSize || 85)) / 100;
+
+  // Video edits: where the rotated/flipped/cropped content sits in the frame.
+  // The crop tool shows the whole frame (fit) so the crop box can be moved anywhere.
+  const tool = isPreviewMode ? null : videoTool;
+  const isCropping = tool === "crop";
+  const layout = contentLayout(video, videoWidth, videoHeight, frameSize.width, frameSize.height, isCropping);
+  const flipX = video.flipH ? -1 : 1;
+  const flipY = video.flipV ? -1 : 1;
+  const mediaTransform = `translate(-50%, -50%) scale(${flipX}, ${flipY}) rotate(${video.rotation}deg)`;
+  const mediaStyle: React.CSSProperties = {
+    position: "absolute",
+    left: "50%",
+    top: "50%",
+    width: videoWidth * layout.scale,
+    height: videoHeight * layout.scale,
+    maxWidth: "none",
+    transform: mediaTransform,
+  };
+  const chromaOn = video.removeColor.enabled;
+
+  const cropAspectRatio = (() => {
+    const preset = CROP_ASPECTS.find((a) => a.id === video.cropAspect);
+    if (!preset || preset.ratio === null) return null;
+    return preset.ratio === -1 ? videoWidth / videoHeight : preset.ratio;
+  })();
+  const cropRect: NormRect = video.crop || { x: 0, y: 0, w: 1, h: 1 };
+  // Remove logo preview: a light blur with feathered edges so it melts into the video
+  // instead of looking like a blurred box. The box is grown by the feather so the
+  // marked area itself stays fully covered.
+  const logoW = video.logo.w * frameSize.width;
+  const logoH = video.logo.h * frameSize.height;
+  const logoBlurPx = Math.max(2, Math.min(10, Math.min(logoW, logoH) * 0.12));
+  const logoFeather = Math.max(4, Math.min(logoW, logoH) * 0.25);
+  const featherMask = (dir: string) =>
+    `linear-gradient(${dir}, transparent 0, #000 ${logoFeather}px, #000 calc(100% - ${logoFeather}px), transparent 100%)`;
+  const logoMask = `${featherMask("to right")}, ${featherMask("to bottom")}`;
 
   return (
     <div
@@ -314,16 +481,50 @@ export default function VideoPreview() {
           style={{ width: frameSize.width, height: frameSize.height }}
         >
           {videoUrl ? (
-            <video
-              ref={videoRef}
-              src={videoUrl}
-              playsInline
-              muted={isMuted}
-              onTimeUpdate={handleTimeUpdate}
-              onEnded={() => setIsPlaying(false)}
-              onClick={togglePlay}
-              className="h-full w-full object-contain cursor-pointer"
-            />
+            <div className="absolute inset-0 cursor-pointer" onClick={tool ? undefined : togglePlay}>
+              {/* Content box = cropped area placed with fit/fill; clips everything outside the crop */}
+              <div
+                className="absolute overflow-hidden"
+                style={{
+                  left: layout.x,
+                  top: layout.y,
+                  width: layout.w,
+                  height: layout.h,
+                  opacity: video.opacity / 100,
+                }}
+              >
+                {/* Full rotated frame, shifted so the crop's top-left sits at the box origin */}
+                <div
+                  className="absolute"
+                  style={{
+                    left: -layout.crop.x * layout.scale,
+                    top: -layout.crop.y * layout.scale,
+                    width: layout.orientedW * layout.scale,
+                    height: layout.orientedH * layout.scale,
+                  }}
+                >
+                  <video
+                    ref={attachVideo}
+                    src={videoUrl}
+                    playsInline
+                    muted={isMuted}
+                    onTimeUpdate={handleTimeUpdate}
+                    onEnded={() => setIsPlaying(false)}
+                    className="object-contain"
+                    style={{ ...mediaStyle, opacity: chromaOn ? 0 : 1 }}
+                  />
+                  {chromaOn && (
+                    <ChromaKeyCanvas
+                      video={videoEl}
+                      color={video.removeColor.color}
+                      similarity={video.removeColor.similarity}
+                      smoothness={video.removeColor.smoothness}
+                      style={mediaStyle}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center text-xs text-paper/75">
               <span>No video uploaded for this project yet.</span>
@@ -346,9 +547,52 @@ export default function VideoPreview() {
           )}
 
           {audio.musicUrl && <audio ref={musicRef} src={audio.musicUrl} loop muted={isMuted} preload="auto" />}
+          {fxActive && <audio ref={fxAudioRef} src={audioFx.url!} muted={isMuted} preload="auto" />}
+
+          {/* Remove logo: blurred region (the export fills it from the surrounding pixels) */}
+          {videoUrl && video.logo.enabled && !isCropping && (
+            <div
+              className="pointer-events-none absolute z-10"
+              style={{
+                left: video.logo.x * frameSize.width - logoFeather,
+                top: video.logo.y * frameSize.height - logoFeather,
+                width: logoW + 2 * logoFeather,
+                height: logoH + 2 * logoFeather,
+                backdropFilter: `blur(${logoBlurPx}px)`,
+                WebkitBackdropFilter: `blur(${logoBlurPx}px)`,
+                maskImage: logoMask,
+                WebkitMaskImage: logoMask,
+                maskComposite: "intersect",
+                WebkitMaskComposite: "source-in",
+              }}
+            />
+          )}
+
+          {/* On-preview tools */}
+          {videoUrl && isCropping && frameSize.width > 0 && (
+            <EditBox
+              bounds={{ x: layout.x, y: layout.y, w: layout.w, h: layout.h }}
+              rect={cropRect}
+              aspect={cropAspectRatio}
+              dimOutside
+              label="Crop"
+              onChange={(r) => updateVideo({ crop: r })}
+              onCommit={saveToServer}
+            />
+          )}
+          {videoUrl && tool === "logo" && video.logo.enabled && frameSize.width > 0 && (
+            <EditBox
+              bounds={{ x: 0, y: 0, w: frameSize.width, h: frameSize.height }}
+              rect={video.logo}
+              aspect={null}
+              minSize={0.02}
+              onChange={(r) => updateVideo({ logo: { ...video.logo, ...r } })}
+              onCommit={saveToServer}
+            />
+          )}
 
           {/* Hook Opener Overlay (same geometry and animation as the export) */}
-          {showHook && px > 0 && (
+          {showHook && px > 0 && !isCropping && (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
               <div
                 style={{
@@ -376,7 +620,7 @@ export default function VideoPreview() {
           )}
 
           {/* Word-level caption overlay (draggable in the editor, view-only in preview) */}
-          {activeSegment && visibleWords.length > 0 && px > 0 && (
+          {activeSegment && visibleWords.length > 0 && px > 0 && !isCropping && (
             <div
               onMouseDown={handleMouseDownCaption}
               className={`group absolute z-20 ${

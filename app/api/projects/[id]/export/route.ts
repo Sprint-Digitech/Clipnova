@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import JobService from "@/lib/queue";
+import JobService, { AudioFxNotReadyError } from "@/lib/queue";
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -43,6 +43,9 @@ export async function POST(req: NextRequest, { params }: Params) {
       message: "Render job dispatched",
     });
   } catch (error: any) {
+    if (error instanceof AudioFxNotReadyError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     console.error("Export API error:", error);
     return NextResponse.json({ error: error.message || "Failed to start render" }, { status: 500 });
   }

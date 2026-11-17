@@ -179,7 +179,7 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
           }
           if (options) {
             useEditorStore.getState().updateHook({
-              enabled: options.hookOpener ?? true,
+              enabled: options.hookOpener ?? false,
               snappyStart: options.snappyStart ?? true,
             });
           }

@@ -3,7 +3,8 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore, CaptionSegment } from "@/stores/useEditorStore";
-import { HOOK_DURATION, SNAPPY_START_OFFSET } from "@/lib/captionLayout";
+import { HOOK_DURATION } from "@/lib/captionLayout";
+import { clipTiming } from "@/lib/videoEdit";
 import {
   Play,
   Pause,
@@ -120,7 +121,7 @@ export default function Timeline() {
   const trackRef = useRef<HTMLDivElement>(null);
 
   const {
-    duration, setCurrentTime, isPlaying, setIsPlaying, segments, activeSegmentId, hook, audio, setActiveTab,
+    duration, setCurrentTime, isPlaying, setIsPlaying, segments, activeSegmentId, hook, audio, setActiveTab, video,
   } = useEditorStore(
     useShallow((s) => ({
       duration: s.duration,
@@ -132,6 +133,7 @@ export default function Timeline() {
       hook: s.hook,
       audio: s.audio,
       setActiveTab: s.setActiveTab,
+      video: s.video,
     }))
   );
 
@@ -139,6 +141,9 @@ export default function Timeline() {
 
   const totalDuration = duration > 0 ? duration : 10;
   const timelineWidth = totalDuration * zoomLevel;
+  const timing = clipTiming(video, totalDuration, hook.snappyStart);
+  const trimmedStartPct = (timing.trimStart / totalDuration) * 100;
+  const trimmedEndPct = (timing.trimEnd / totalDuration) * 100;
 
   // Smooth mouse-drag scrubbing
   const handleMouseDownTimeline = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -283,8 +288,8 @@ export default function Timeline() {
                 <div
                   className="absolute top-1 bottom-1 rounded-lg bg-ink-400 border border-ink-400 px-2 flex items-center overflow-hidden whitespace-nowrap text-[10px] font-bold text-cream"
                   style={{
-                    left: `${((hook.snappyStart ? SNAPPY_START_OFFSET : 0) / totalDuration) * 100}%`,
-                    width: `${(Math.min(HOOK_DURATION, totalDuration) / totalDuration) * 100}%`,
+                    left: `${(timing.effectiveStart / totalDuration) * 100}%`,
+                    width: `${(Math.min(HOOK_DURATION * timing.speed, timing.trimEnd - timing.effectiveStart) / totalDuration) * 100}%`,
                   }}
                 >
                   {hook.shutterSound ? "📸 Hook + shutter" : "Hook"}
@@ -311,6 +316,22 @@ export default function Timeline() {
                 </div>
               )}
             </div>
+
+            {/* Trimmed-out parts of the clip (not in the export) */}
+            {trimmedStartPct > 0.01 && (
+              <div
+                className="pointer-events-none absolute bottom-0 top-6 z-20 border-r-2 border-coral-400 bg-black/60"
+                style={{ left: 0, width: `${trimmedStartPct}%` }}
+                title="Trimmed"
+              />
+            )}
+            {trimmedEndPct < 99.99 && (
+              <div
+                className="pointer-events-none absolute bottom-0 top-6 z-20 border-l-2 border-coral-400 bg-black/60"
+                style={{ left: `${trimmedEndPct}%`, right: 0 }}
+                title="Trimmed"
+              />
+            )}
 
             {/* Scrubbing Playhead Line */}
             <Playhead totalDuration={totalDuration} scrollRef={containerRef} />

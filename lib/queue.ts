@@ -3,10 +3,12 @@ import path from "path";
 import fs from "fs/promises";
 import prisma from "@/lib/db";
 import StorageService from "@/lib/storage";
+import { audioFxKey, normalizeVideoEdit } from "@/lib/videoEdit";
 
 const PYTHON_PATH = process.env.PYTHON_PATH || "python";
 const TRANSCRIBE_SCRIPT = path.resolve("./worker/transcribe.py");
 const RENDER_SCRIPT = path.resolve("./worker/render.py");
+const AUDIO_FX_SCRIPT = path.resolve("./worker/audio_fx.py");
 const TEMP_DIR = path.resolve(process.env.TEMP_DIR || "./temp");
 
 // Keep track of active processes for safe cancellation
@@ -83,6 +85,42 @@ function runWorker(jobId: string, label: string, args: string[], handlers: Worke
 
 function sourceVideoPath(sourceVideo: string): string {
   return StorageService.getUploadPath(sourceVideo.replace(/^\/uploads\//, ""));
+}
+
+export interface AudioFxOptions {
+  vocalRemover: boolean;
+  noiseReduction: boolean;
+  noiseStrength: "low" | "medium" | "high";
+}
+
+/** Thrown when an export needs processed audio that is not ready yet. */
+export class AudioFxNotReadyError extends Error {}
+
+async function fileExists(p: string | null): Promise<boolean> {
+  if (!p) return false;
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Latest AUDIO_FX job for this project, settings key and source video
+ * (a re-uploaded video must not reuse audio processed from the old one).
+ */
+async function findAudioFxJob(projectId: string, key: string, sourceVideo: string, status?: string) {
+  const jobs = await prisma.job.findMany({
+    where: { projectId, type: "AUDIO_FX", ...(status ? { status } : {}) },
+    orderBy: { createdAt: "desc" },
+    take: 30,
+  });
+  for (const job of jobs) {
+    const payload = parseJson<any>(job.payload, {});
+    if (payload.key === key && payload.sourceVideo === sourceVideo) return job;
+  }
+  return null;
 }
 
 export const JobService = {
@@ -216,6 +254,29 @@ export const JobService = {
 
     const videoAbsolutePath = sourceVideoPath(project.sourceVideo);
 
+    let editorStateObj: any = {};
+    if (project.editorState) {
+      try {
+        editorStateObj = JSON.parse(project.editorState);
+      } catch {
+        editorStateObj = {};
+      }
+    }
+
+    // Vocal remover / noise reduction: the export mixes the processed audio
+    const videoEdit = normalizeVideoEdit(editorStateObj.video);
+    const fxKey = audioFxKey(videoEdit);
+    let processedAudio: string | null = null;
+    if (fxKey) {
+      const fxJob = await findAudioFxJob(projectId, fxKey, project.sourceVideo, "COMPLETED");
+      processedAudio = StorageService.resolvePublicUrl(fxJob?.outputPath);
+      if (!(await fileExists(processedAudio))) {
+        throw new AudioFxNotReadyError(
+          "Vocal remover / noise reduction is still processing. Wait until it shows Ready in the Video panel, then export."
+        );
+      }
+    }
+
     const job = await prisma.job.create({
       data: {
         projectId,
@@ -235,15 +296,6 @@ export const JobService = {
     await fs.mkdir(TEMP_DIR, { recursive: true });
     const captionsJsonPath = path.join(TEMP_DIR, `render_payload_${job.id}.json`);
 
-    let editorStateObj: any = {};
-    if (project.editorState) {
-      try {
-        editorStateObj = JSON.parse(project.editorState);
-      } catch {
-        editorStateObj = {};
-      }
-    }
-
     const renderPayload = {
       segments: project.captions.map((c) => ({
         id: c.id,
@@ -258,6 +310,8 @@ export const JobService = {
       style: editorStateObj.style || {},
       hook: editorStateObj.hook || {},
       audio: editorStateObj.audio || {},
+      video: videoEdit,
+      processedAudio,
     };
 
     await fs.writeFile(captionsJsonPath, JSON.stringify(renderPayload, null, 2));
@@ -299,6 +353,65 @@ export const JobService = {
     });
 
     return job.id;
+  },
+
+  /**
+   * Return the processed-audio job for these settings, starting one if needed.
+   * Reuses a finished result (if its file still exists) or a job still running.
+   */
+  async startAudioFx(projectId: string, options: AudioFxOptions) {
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project || !project.sourceVideo) {
+      throw new Error("Project or video source not found.");
+    }
+    const key = audioFxKey(normalizeVideoEdit(options));
+    if (!key) throw new Error("Enable vocal remover or noise reduction first.");
+    const sourceVideo = project.sourceVideo;
+
+    const done = await findAudioFxJob(projectId, key, sourceVideo, "COMPLETED");
+    if (done && (await fileExists(StorageService.resolvePublicUrl(done.outputPath)))) return done;
+
+    const running = await findAudioFxJob(projectId, key, sourceVideo, "PROCESSING");
+    if (running && activeJobs.has(running.id)) return running;
+
+    const job = await prisma.job.create({
+      data: {
+        projectId,
+        type: "AUDIO_FX",
+        status: "PROCESSING",
+        progress: 2,
+        payload: JSON.stringify({ key, sourceVideo, ...options }),
+      },
+    });
+
+    const outputFilename = `audiofx_${Date.now()}_${job.id}.m4a`;
+    const outputPath = StorageService.getUploadPath(outputFilename);
+    const args = [
+      AUDIO_FX_SCRIPT,
+      "--video-path", sourceVideoPath(sourceVideo),
+      "--output", outputPath,
+      "--noise-strength", options.noiseStrength,
+    ];
+    if (options.vocalRemover) args.push("--vocal-remover");
+    if (options.noiseReduction) args.push("--noise-reduction");
+
+    runWorker(job.id, "AUDIO_FX", args, {
+      onSuccess: async () => {
+        await prisma.job.update({
+          where: { id: job.id },
+          data: { status: "COMPLETED", progress: 100, outputPath: `/uploads/${outputFilename}` },
+        });
+      },
+      onFailure: async (message) => {
+        await prisma.job.updateMany({
+          where: { id: job.id, status: "PROCESSING" },
+          data: { status: "FAILED", error: message.replace(/^AUDIO_FX worker failed \([^)]*\): ?/, "") || message },
+        });
+        await fs.unlink(outputPath).catch(() => {});
+      },
+    });
+
+    return job;
   },
 
   /**

@@ -19,6 +19,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
+  ".m4a": "audio/mp4",
 };
 
 /**
@@ -41,13 +42,18 @@ export async function GET(req: NextRequest, { params }: Params) {
   const publicUrl = `/${kind}/${file}`;
   const owned =
     kind === "uploads"
-      ? await prisma.project.findFirst({
+      ? (await prisma.project.findFirst({
           where: {
             userId: session.userId,
             OR: [{ sourceVideo: publicUrl }, { thumbnailUrl: publicUrl }],
           },
           select: { id: true },
-        })
+        })) ||
+        // Processed clip audio (vocal remover / noise reduction) lives in uploads too
+        (await prisma.job.findFirst({
+          where: { outputPath: publicUrl, project: { userId: session.userId } },
+          select: { id: true },
+        }))
       : await prisma.job.findFirst({
           where: { outputPath: publicUrl, project: { userId: session.userId } },
           select: { id: true },

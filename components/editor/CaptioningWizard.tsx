@@ -63,7 +63,7 @@ export default function CaptioningWizard({
   const canTransliterate = DEVANAGARI_LANGUAGES.includes(selectedLang);
 
   // AI Extras (Step 3)
-  const [hookOpener, setHookOpener] = useState<boolean>(true);
+  const [hookOpener, setHookOpener] = useState<boolean>(false);
   const [autoEmojis, setAutoEmojis] = useState<boolean>(true);
   const [snappyStart, setSnappyStart] = useState<boolean>(true);
 
