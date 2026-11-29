@@ -41,6 +41,8 @@ export default function VideoPreview() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const musicRef = useRef<HTMLAudioElement>(null);
   const fxAudioRef = useRef<HTMLAudioElement>(null);
+  const voiceRef = useRef<HTMLAudioElement>(null);
+  const voicePlayPendingRef = useRef(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -268,6 +270,29 @@ export default function VideoPreview() {
                 .catch(() => {})
                 .finally(() => {
                   fxPlayPendingRef.current = false;
+                });
+            }
+          }
+        }
+
+        // Voice-over sits on the export timeline, starting voiceoverStart seconds in
+        const vo = voiceRef.current;
+        if (vo) {
+          const cfg = state.audio;
+          const t = toExportTime(v.currentTime, timing) - (cfg.voiceoverStart || 0);
+          const volume = Math.max(0, Math.min(1, cfg.voiceoverVolume ?? 1));
+          if (Math.abs(vo.volume - volume) > 0.001) vo.volume = volume;
+          const inRange = t >= 0 && (!vo.duration || t < vo.duration);
+          if (v.paused || !inRange) {
+            if (!vo.paused) vo.pause();
+          } else {
+            if (Math.abs(vo.currentTime - t) > 0.25) vo.currentTime = t;
+            if (vo.paused && !voicePlayPendingRef.current) {
+              voicePlayPendingRef.current = true;
+              vo.play()
+                .catch(() => {})
+                .finally(() => {
+                  voicePlayPendingRef.current = false;
                 });
             }
           }
@@ -548,6 +573,7 @@ export default function VideoPreview() {
 
           {audio.musicUrl && <audio ref={musicRef} src={audio.musicUrl} loop muted={isMuted} preload="auto" />}
           {fxActive && <audio ref={fxAudioRef} src={audioFx.url!} muted={isMuted} preload="auto" />}
+          {audio.voiceoverUrl && <audio ref={voiceRef} src={audio.voiceoverUrl} muted={isMuted} preload="auto" />}
 
           {/* Remove logo: blurred region (the export fills it from the surrounding pixels) */}
           {videoUrl && video.logo.enabled && !isCropping && (

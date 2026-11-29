@@ -11,8 +11,10 @@ const RENDER_SCRIPT = path.resolve("./worker/render.py");
 const AUDIO_FX_SCRIPT = path.resolve("./worker/audio_fx.py");
 const TEMP_DIR = path.resolve(process.env.TEMP_DIR || "./temp");
 
-// Keep track of active processes for safe cancellation
-const activeJobs = new Map<string, ChildProcess>();
+// Keep track of active processes for safe cancellation. Kept on globalThis so every
+// route (and dev hot reloads) sees the same map.
+const globalJobs = globalThis as unknown as { __activeJobs?: Map<string, ChildProcess> };
+const activeJobs = (globalJobs.__activeJobs ??= new Map<string, ChildProcess>());
 
 interface WorkerHandlers {
   onSuccess: () => Promise<void>;
@@ -37,12 +39,15 @@ function runWorker(jobId: string, label: string, args: string[], handlers: Worke
   const finish = async (ok: boolean, message = "") => {
     if (finished) return;
     finished = true;
-    activeJobs.delete(jobId);
     try {
       if (ok) await handlers.onSuccess();
       else await handlers.onFailure(message);
     } catch (err) {
       console.error(`[${label} ${jobId}] completion handler failed:`, err);
+    } finally {
+      // Only after the result is stored, so a PROCESSING job is always either
+      // running here or orphaned (server restarted)
+      activeJobs.delete(jobId);
     }
   };
 
@@ -222,11 +227,14 @@ export const JobService = {
         }
       },
       onFailure: async (message) => {
-        await prisma.job.updateMany({
+        const failed = await prisma.job.updateMany({
           where: { id: job.id, status: "PROCESSING" },
           data: { status: "FAILED", error: message },
         });
-        await prisma.project.update({ where: { id: projectId }, data: { status: "ERROR" } });
+        // A cancelled job was already marked CANCELLED; leave the project as is
+        if (failed.count > 0) {
+          await prisma.project.update({ where: { id: projectId }, data: { status: "ERROR" } });
+        }
         await fs.unlink(outputJsonPath).catch(() => {});
       },
     });
@@ -277,6 +285,19 @@ export const JobService = {
       }
     }
 
+    // Voice-over (Voice panel): only an MP3 this project generated itself
+    let voiceoverAudio: string | null = null;
+    const voiceoverUrl = editorStateObj.audio?.voiceoverUrl;
+    if (typeof voiceoverUrl === "string" && voiceoverUrl) {
+      const voJob = await prisma.job.findFirst({
+        where: { projectId, type: "VOICEOVER", status: "COMPLETED", outputPath: voiceoverUrl },
+        select: { id: true },
+      });
+      const voPath = voJob ? StorageService.resolvePublicUrl(voiceoverUrl) : null;
+      if (await fileExists(voPath)) voiceoverAudio = voPath;
+      else console.warn(`[RENDER] Voice-over ${voiceoverUrl} is missing; exporting without it.`);
+    }
+
     const job = await prisma.job.create({
       data: {
         projectId,
@@ -312,6 +333,7 @@ export const JobService = {
       audio: editorStateObj.audio || {},
       video: videoEdit,
       processedAudio,
+      voiceoverAudio,
     };
 
     await fs.writeFile(captionsJsonPath, JSON.stringify(renderPayload, null, 2));
@@ -412,6 +434,11 @@ export const JobService = {
     });
 
     return job;
+  },
+
+  /** True while this server process is still running the job's worker. */
+  isJobRunning(jobId: string): boolean {
+    return activeJobs.has(jobId);
   },
 
   /**

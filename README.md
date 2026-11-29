@@ -1,4 +1,4 @@
-# ClipCaption AI - Self-Hosted AI Video Editor
+# Vocalix Studio - Self-Hosted AI Video Editor
 
 An open-source, self-hosted web-based AI video editor inspired by **ClipCaption**. Create viral 9:16 vertical and 16:9 landscape short-form videos with word-level animated subtitles, hook openers, custom typography presets, audio mixing, and high-definition MP4 rendering—**100% locally with zero paid APIs or cloud dependencies**.
 

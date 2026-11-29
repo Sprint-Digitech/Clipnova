@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
   Video,
@@ -17,6 +18,9 @@ import {
   HelpCircle,
   Check,
   Eye,
+  Film,
+  FileText,
+  Mic,
 } from "lucide-react";
 
 import { useShallow } from "zustand/react/shallow";
@@ -31,10 +35,75 @@ import SmartPanel from "./panels/SmartPanel";
 import VideoPreview from "./VideoPreview";
 import Timeline from "./Timeline";
 import ExportModal from "./ExportModal";
-import CaptioningWizard from "./CaptioningWizard";
+import FullScriptModal from "./FullScriptModal";
+import CaptioningWizard, { type WizardOptions } from "./CaptioningWizard";
+import ReelAnalyzePanel from "./panels/ReelAnalyzePanel";
+import VoicePanel from "./panels/VoicePanel";
 
 interface EditorWorkspaceProps {
   initialProject: any;
+}
+
+const EMOJI_MAP: Record<string, string> = {
+  money: "💰",
+  rich: "🤑",
+  fire: "🔥",
+  rocket: "🚀",
+  grow: "📈",
+  viral: "⚡",
+  video: "🎬",
+  secret: "🤫",
+  brain: "🧠",
+  stop: "🛑",
+  love: "❤️",
+  win: "🏆",
+  ai: "🤖",
+  time: "⏳",
+  excel: "📊",
+};
+
+function addEmojis(segments: any[]) {
+  return segments.map((seg: any) => {
+    const newWords = (seg.words || []).map((w: any) => {
+      const cleanWord = (w.word || "").toLowerCase().replace(/[^a-z]/g, "");
+      const emoji = EMOJI_MAP[cleanWord];
+      if (emoji && !w.word.includes(emoji)) {
+        return { ...w, word: `${w.word} ${emoji}` };
+      }
+      return w;
+    });
+    return {
+      ...seg,
+      words: newWords,
+      text: newWords.map((w: any) => w.word).join(" "),
+    };
+  });
+}
+
+/**
+ * The wizard's extras (emojis, hook) are applied in the browser once the
+ * transcription finishes. They are remembered per project so they still apply
+ * when the user closed the editor or went back while captions were generating.
+ */
+const pendingKey = (projectId: string) => `captionJob:${projectId}`;
+
+function readPending(projectId: string): { jobId: string; options: WizardOptions } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(pendingKey(projectId));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePending(projectId: string, value: { jobId: string; options: WizardOptions } | null) {
+  try {
+    if (value) window.localStorage.setItem(pendingKey(projectId), JSON.stringify(value));
+    else window.localStorage.removeItem(pendingKey(projectId));
+  } catch {
+    // storage unavailable (private mode); extras just won't survive a reload
+  }
 }
 
 export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps) {
@@ -60,15 +129,86 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
   );
 
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isScriptOpen, setIsScriptOpen] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const router = useRouter();
+  const resumeJobId: string | null = initialProject?.activeTranscriptionJobId ?? null;
   const [showWizard, setShowWizard] = useState<boolean>(() => {
+    if (resumeJobId) return true;
     return initialProject?.captions?.length === 0 && Boolean(initialProject?.sourceVideo);
   });
+
+  // Load the finished transcription into the editor, applying the wizard extras
+  const applyTranscription = async (options?: WizardOptions) => {
+    const projectId = initialProject.id;
+    const res = await fetch(`/api/projects/${projectId}/captions`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      let newSegments = data.segments || [];
+      if (options?.autoEmojis) newSegments = addEmojis(newSegments);
+      // Fresh transcription: start a new undo history instead of letting
+      // Ctrl+Z jump back to an empty caption list
+      useEditorStore.setState({ segments: newSegments, history: [], future: [] });
+    }
+    if (options) {
+      useEditorStore.getState().updateHook({
+        enabled: options.hookOpener ?? false,
+        snappyStart: options.snappyStart ?? true,
+      });
+    }
+    useEditorStore.getState().saveToServer();
+    writePending(projectId, null);
+  };
 
   // Initialize store on project load
   useEffect(() => {
     initializeProject(initialProject);
+
+    let cancelled = false;
+    const projectId = initialProject.id;
+    (async () => {
+      // Captions that finished while the user was away (closed tab / went back)
+      const pending = readPending(projectId);
+      if (pending && !resumeJobId) {
+        const jobRes = await fetch(`/api/jobs/${pending.jobId}`, { cache: "no-store" }).catch(() => null);
+        const job = jobRes?.ok ? (await jobRes.json()).job : null;
+        if (cancelled) return;
+        if (job?.status === "COMPLETED") {
+          await applyTranscription(pending.options);
+          if (!cancelled) setShowWizard(false);
+          return;
+        }
+        if (!job || job.status !== "PROCESSING") writePending(projectId, null);
+      }
+
+      // The page may have come from the browser's back/forward cache with an
+      // old, caption-less copy of the project: re-read it from the server
+      if (resumeJobId || useEditorStore.getState().segments.length > 0) return;
+      const res = await fetch(`/api/projects/${projectId}`, { cache: "no-store" }).catch(() => null);
+      if (!res?.ok || cancelled) return;
+      const { project } = await res.json();
+      if (!cancelled && project?.captions?.length > 0 && useEditorStore.getState().segments.length === 0) {
+        initializeProject(project);
+        setShowWizard(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [initialProject]);
+
+  // Never lose the last edit: save immediately when leaving the editor or the tab
+  useEffect(() => {
+    const flush = () => {
+      useEditorStore.getState().flushSave().catch(() => {});
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   // Global hotkeys listener
   useEffect(() => {
@@ -122,6 +262,10 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
         return <AudioPanel />;
       case "smart":
         return <SmartPanel />;
+      case "voice":
+        return <VoicePanel />;
+      case "reel":
+        return <ReelAnalyzePanel projectId={initialProject.id} sourceVideo={initialProject.sourceVideo} />;
       default:
         return <WordsPanel />;
     }
@@ -134,63 +278,24 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
         projectTitle={projectTitle}
         sourceVideo={initialProject.sourceVideo}
         duration={initialProject.duration || 10}
+        resumeJobId={resumeJobId}
+        initialOptions={readPending(initialProject.id)?.options}
+        onJobStarted={(jobId, options) => writePending(initialProject.id, { jobId, options })}
         onComplete={async (options) => {
-          const res = await fetch(`/api/projects/${initialProject.id}/captions`);
-          if (res.ok) {
-            const data = await res.json();
-            let newSegments = data.segments || [];
-            if (options?.autoEmojis) {
-              const EMOJI_MAP: Record<string, string> = {
-                money: "💰",
-                rich: "🤑",
-                fire: "🔥",
-                rocket: "🚀",
-                grow: "📈",
-                viral: "⚡",
-                video: "🎬",
-                secret: "🤫",
-                brain: "🧠",
-                stop: "🛑",
-                love: "❤️",
-                win: "🏆",
-                ai: "🤖",
-                time: "⏳",
-                excel: "📊",
-              };
-              newSegments = newSegments.map((seg: any) => {
-                const newWords = (seg.words || []).map((w: any) => {
-                  const cleanWord = (w.word || "").toLowerCase().replace(/[^a-z]/g, "");
-                  const emoji = EMOJI_MAP[cleanWord];
-                  if (emoji && !w.word.includes(emoji)) {
-                    return { ...w, word: `${w.word} ${emoji}` };
-                  }
-                  return w;
-                });
-                return {
-                  ...seg,
-                  words: newWords,
-                  text: newWords.map((w: any) => w.word).join(" "),
-                };
-              });
-            }
-            // Fresh transcription: start a new undo history instead of letting
-            // Ctrl+Z jump back to an empty caption list
-            useEditorStore.setState({ segments: newSegments, history: [], future: [] });
-          }
-          if (options) {
-            useEditorStore.getState().updateHook({
-              enabled: options.hookOpener ?? false,
-              snappyStart: options.snappyStart ?? true,
-            });
-          }
-          useEditorStore.getState().saveToServer();
+          await applyTranscription(options);
           setShowWizard(false);
           setIsWizardOpen(false);
           setActiveTab("words");
         }}
         onCancel={() => {
+          writePending(initialProject.id, null);
           setShowWizard(false);
           setIsWizardOpen(false);
+        }}
+        onLeave={() => {
+          // Captions keep generating on the server; reopening the project resumes here
+          setIsWizardOpen(false);
+          router.push("/dashboard");
         }}
       />
     );
@@ -245,6 +350,15 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
         {/* Right Primary Action */}
         <div className="flex items-center gap-3">
           <button
+            onClick={() => setIsScriptOpen(true)}
+            disabled={!videoUrl}
+            title="Everything said in the video as one script (Hindi / Hinglish / English)"
+            className="flex items-center gap-2 rounded-xl border border-ink-500 bg-ink-900 px-4 py-1.5 text-xs font-semibold text-paper hover:border-coral-500/50 hover:text-paper transition-all disabled:opacity-40"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Full Script
+          </button>
+          <button
             onClick={() => setIsPreviewMode(true)}
             disabled={!videoUrl}
             title="Watch the video with captions full screen"
@@ -266,7 +380,7 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
       {/* Editor Body */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left Vertical Icon Bar matching ClipCaption */}
-        <aside className="flex w-16 shrink-0 flex-col items-center gap-3 border-r border-ink-600/80 bg-ink-900 py-3 z-30">
+        <aside className="flex w-16 shrink-0 flex-col items-center gap-3 overflow-y-auto overflow-x-hidden border-r border-ink-600/80 bg-ink-900 py-3 z-30">
           {[
             { id: "style", label: "Style", icon: Sparkles },
             { id: "fonts", label: "Fonts", icon: Type },
@@ -274,7 +388,9 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
             { id: "words", label: "Words", icon: Scissors },
             { id: "video", label: "Video", icon: Video },
             { id: "audio", label: "Audio", icon: Music },
+            { id: "voice", label: "Voice", icon: Mic },
             { id: "smart", label: "Smart", icon: Layers },
+            { id: "reel", label: "Reel", icon: Film },
           ].map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -282,7 +398,7 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id as any)}
-                className={`flex flex-col items-center gap-1 rounded-xl p-2 transition-all w-12 ${
+                className={`flex shrink-0 flex-col items-center gap-1 rounded-xl p-2 transition-all w-12 ${
                   isActive
                     ? "bg-coral-500/15 text-coral-500 border border-coral-500/30 shadow-glow"
                     : "text-paper/75 hover:bg-ink-700 hover:text-paper"
@@ -315,6 +431,9 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
       />
+
+      {/* Full Script Modal (read-only, captions untouched) */}
+      <FullScriptModal isOpen={isScriptOpen} onClose={() => setIsScriptOpen(false)} />
 
       {/* Keyboard Shortcuts Modal */}
       {showHelpModal && (

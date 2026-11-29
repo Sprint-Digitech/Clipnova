@@ -37,7 +37,8 @@ export default function LoginPage() {
         throw new Error(data.error || "Failed to log in");
       }
 
-      router.push(data.user?.role === "ADMIN" ? "/admin" : "/dashboard");
+      // Users see the introduction first, then go Home from there
+      router.push(data.user?.role === "ADMIN" ? "/admin" : "/");
       router.refresh();
     } catch (err: any) {
       setError(err.message);
@@ -55,7 +56,7 @@ export default function LoginPage() {
             <Video className="h-6 w-6" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-paper flex items-center justify-center gap-2">
-            ClipCaption <span className="text-xs px-2 py-0.5 rounded-full bg-coral-500/20 text-coral-500 font-semibold border border-coral-500/30">AI</span>
+            Vocalix <span className="text-xs px-2 py-0.5 rounded-full bg-coral-500/20 text-coral-500 font-semibold border border-coral-500/30">STUDIO</span>
           </h1>
           <p className="mt-1 text-sm text-paper/75">Sign in to your self-hosted video studio</p>
         </div>

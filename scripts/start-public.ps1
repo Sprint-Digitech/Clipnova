@@ -1,4 +1,4 @@
-# Start ClipCaption on this computer and share it on the internet through a
+# Start Vocalix Studio on this computer and share it on the internet through a
 # Cloudflare Tunnel (free, no account needed).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\start-public.ps1
@@ -32,7 +32,7 @@ npm run build
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
 Write-Host "Starting the app on http://localhost:3000 (new window) ..."
-Start-Process -FilePath "cmd.exe" -ArgumentList "/k", "title ClipCaption server && npm run start" -WorkingDirectory $root
+Start-Process -FilePath "cmd.exe" -ArgumentList "/k", "title Vocalix Studio server && npm run start" -WorkingDirectory $root
 
 for ($i = 0; $i -lt 60; $i++) {
     if (Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue) { break }

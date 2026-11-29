@@ -59,6 +59,12 @@ export interface AudioConfig {
   musicName: string | null;
   musicVolume: number; // 0 to 1
   autoDucking: boolean; // Lower music when speech active
+  /** Generated voice-over (Voice panel); placed on the export timeline */
+  voiceoverUrl: string | null;
+  voiceoverName: string | null;
+  voiceoverVolume: number; // 0 to 1
+  voiceoverStart: number; // seconds into the exported clip
+  voiceoverDuration: number; // seconds
 }
 
 /** Processed clip audio (vocal remover / noise reduction); runtime only, never saved. */
@@ -90,7 +96,7 @@ interface EditorState {
   isWizardOpen: boolean;
   /** Full-screen preview of the final video (captions, hook, music) */
   isPreviewMode: boolean;
-  activeTab: "style" | "fonts" | "adjust" | "words" | "video" | "audio" | "smart";
+  activeTab: "style" | "fonts" | "adjust" | "words" | "video" | "audio" | "smart" | "reel" | "voice";
 
   // Captions
   segments: CaptionSegment[];
@@ -121,7 +127,7 @@ interface EditorState {
   setIsPlaying: (playing: boolean) => void;
   setIsWizardOpen: (open: boolean) => void;
   setIsPreviewMode: (open: boolean) => void;
-  setActiveTab: (tab: "style" | "fonts" | "adjust" | "words" | "video" | "audio" | "smart") => void;
+  setActiveTab: (tab: "style" | "fonts" | "adjust" | "words" | "video" | "audio" | "smart" | "reel" | "voice") => void;
   setStyleScope: (scope: "all" | "current") => void;
   setSegments: (segments: CaptionSegment[]) => void;
   updateWordText: (segmentId: string, wordId: string, text: string) => void;
@@ -184,6 +190,11 @@ export const defaultAudio: AudioConfig = {
   musicName: null,
   musicVolume: 0.35,
   autoDucking: true,
+  voiceoverUrl: null,
+  voiceoverName: null,
+  voiceoverVolume: 1,
+  voiceoverStart: 0,
+  voiceoverDuration: 0,
 };
 
 const idleAudioFx: AudioFxState = { key: null, status: "idle", progress: 0, url: null, error: null };

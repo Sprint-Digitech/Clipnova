@@ -18,6 +18,10 @@ import {
   AlertCircle,
   Search,
   ShieldCheck,
+  Languages,
+  Wand2,
+  Film,
+  ArrowRight,
 } from "lucide-react";
 
 interface Project {
@@ -184,6 +188,21 @@ export default function DashboardPage() {
     }
   };
 
+  const openNewProject = () => {
+    setNewTitle("");
+    setSelectedFile(null);
+    setModalError(null);
+    setUploadProgress(0);
+    setIsModalOpen(true);
+  };
+
+  const greeting = () => {
+    const hour = new Date().getHours();
+    if (hour < 12) return "Good morning";
+    if (hour < 17) return "Good afternoon";
+    return "Good evening";
+  };
+
   const formatDuration = (seconds: number) => {
     if (!seconds) return "0:00";
     const mins = Math.floor(seconds / 60);
@@ -200,16 +219,16 @@ export default function DashboardPage() {
       {/* Navigation Header */}
       <header className="sticky top-0 z-40 border-b border-ink-600/80 bg-ink-900/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
+          <Link href="/" title="About Vocalix Studio" className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-coral-500/10 border border-coral-500/30 text-coral-500 shadow-glow">
               <Video className="h-5 w-5" />
             </div>
             <div>
               <span className="text-lg font-bold tracking-tight text-paper flex items-center gap-1.5">
-                ClipCaption <span className="text-xs px-2 py-0.5 rounded-full bg-coral-500/20 text-coral-500 font-semibold border border-coral-500/30">STUDIO</span>
+                Vocalix <span className="text-xs px-2 py-0.5 rounded-full bg-coral-500/20 text-coral-500 font-semibold border border-coral-500/30">STUDIO</span>
               </span>
             </div>
-          </div>
+          </Link>
 
           <div className="flex items-center gap-4">
             {user && (
@@ -242,11 +261,61 @@ export default function DashboardPage() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        {/* Home hero */}
+        <section className="relative mb-8 overflow-hidden rounded-3xl bg-paper px-6 py-8 text-cream shadow-card sm:px-10 sm:py-10">
+          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-coral-400/40 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-coral-300/20 blur-3xl" />
+          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="text-sm font-medium text-cream/75">{greeting()},</p>
+              <h1 className="mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl">
+                {user?.name || user?.email?.split("@")[0] || "Creator"} 👋
+              </h1>
+              <p className="mt-2 max-w-md text-sm text-cream/80">
+                {projects.length > 0
+                  ? `You have ${projects.length} project${projects.length === 1 ? "" : "s"}. Pick up where you left off or start something new.`
+                  : "Let's make your first reel. Upload a video and we'll write the captions for you."}
+              </p>
+            </div>
+            <button
+              onClick={openNewProject}
+              className="group flex w-fit items-center gap-2 rounded-2xl bg-coral-400 px-6 py-3.5 text-sm font-bold text-cream shadow-glow transition-all hover:bg-coral-300 active:scale-[0.98]"
+            >
+              <Plus className="h-4 w-4" />
+              New Project
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+            </button>
+          </div>
+        </section>
+
+        {/* Quick start */}
+        <section className="mb-10 grid gap-4 sm:grid-cols-3">
+          {[
+            { icon: Languages, title: "Auto captions", text: "Hindi, Hinglish or English, word-synced" },
+            { icon: Wand2, title: "Hook & emojis", text: "Add a viral opener and emojis automatically" },
+            { icon: Film, title: "Reels from long videos", text: "Find the best moments and cut short clips" },
+          ].map(({ icon: Icon, title, text }) => (
+            <button
+              key={title}
+              onClick={openNewProject}
+              className="group flex items-start gap-3 rounded-2xl border border-ink-600 bg-ink-800 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-coral-400/50 hover:shadow-card"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-coral-50 text-coral-500 ring-1 ring-coral-200 transition-colors group-hover:bg-coral-400 group-hover:text-cream">
+                <Icon className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold text-paper">{title}</div>
+                <div className="mt-0.5 text-xs text-paper/65">{text}</div>
+              </div>
+            </button>
+          ))}
+        </section>
+
         {/* Actions Bar */}
-        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-paper">Your Projects</h1>
-            <p className="text-sm text-paper/75">Create, transcribe, and edit viral short-form videos</p>
+            <h2 className="text-xl font-bold tracking-tight text-paper">Recent projects</h2>
+            <p className="text-sm text-paper/75">Open a project to keep editing</p>
           </div>
 
           <div className="flex items-center gap-3">
@@ -260,19 +329,6 @@ export default function DashboardPage() {
                 className="w-48 sm:w-64 rounded-xl border border-ink-600 bg-ink-800 py-2 pl-9 pr-4 text-sm text-paper placeholder-paper/40 focus:border-coral-500 focus:outline-none transition-colors"
               />
             </div>
-            <button
-              onClick={() => {
-                setNewTitle("");
-                setSelectedFile(null);
-                setModalError(null);
-                setUploadProgress(0);
-                setIsModalOpen(true);
-              }}
-              className="flex items-center gap-2 rounded-xl bg-coral-400 px-4 py-2.5 text-sm font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow active:scale-[0.98]"
-            >
-              <Plus className="h-4 w-4" />
-              New Project
-            </button>
           </div>
         </div>
 
@@ -296,7 +352,7 @@ export default function DashboardPage() {
             </p>
             {!searchQuery && (
               <button
-                onClick={() => setIsModalOpen(true)}
+                onClick={openNewProject}
                 className="mt-6 flex items-center gap-2 rounded-xl bg-coral-400 px-5 py-2.5 text-sm font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow"
               >
                 <Plus className="h-4 w-4" />

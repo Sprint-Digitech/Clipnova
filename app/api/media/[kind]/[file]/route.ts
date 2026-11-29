@@ -20,6 +20,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".png": "image/png",
   ".m4a": "audio/mp4",
+  ".mp3": "audio/mpeg",
 };
 
 /**

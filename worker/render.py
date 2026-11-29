@@ -604,6 +604,10 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
     processed_audio = captions_data.get("processedAudio")
     if processed_audio and not os.path.isfile(processed_audio):
         raise RuntimeError("Processed audio (vocal remover / noise reduction) is missing; toggle it again and wait")
+    voiceover_audio = captions_data.get("voiceoverAudio")
+    if voiceover_audio and not os.path.isfile(voiceover_audio):
+        log(f"Voice-over file missing, exporting without it: {voiceover_audio}")
+        voiceover_audio = None
 
     info = probe_video(video_path)
     src_w, src_h = info["width"], info["height"]
@@ -624,7 +628,7 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
         music_path = resolve_music_path(audio_cfg.get("musicUrl"))
 
         input_idx = 1
-        shutter_idx = music_idx = voice_idx = None
+        shutter_idx = music_idx = voice_idx = vo_idx = None
         if processed_audio:
             cmd += seek + ["-i", processed_audio]
             voice_idx = input_idx
@@ -637,12 +641,19 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
             cmd += ["-stream_loop", "-1", "-i", music_path]
             music_idx = input_idx
             input_idx += 1
+        if voiceover_audio:
+            cmd += ["-i", voiceover_audio]
+            vo_idx = input_idx
+            input_idx += 1
 
         filters = build_video_chain(edit, info, out_w, out_h, fps, timing, temp_ass)
 
         # Clip audio: original (or processed) track -> speed -> volume -> fades
         has_voice = bool(processed_audio) or info["has_audio"]
-        ducking = bool(music_path) and has_voice and audio_cfg.get("autoDucking", True)
+        has_vo = bool(voiceover_audio)
+        ducking = bool(music_path) and (has_voice or has_vo) and audio_cfg.get("autoDucking", True)
+        # With a voice-over, the music ducks under the voice-over instead of the clip audio
+        duck_from_vo = ducking and has_vo
         mix_inputs = []
         if has_voice:
             src = f"[{voice_idx}:a]" if processed_audio else "[0:a]"
@@ -654,11 +665,21 @@ def render_final_video(video_path, captions_json_path, output_mp4_path, resoluti
             if edit["fadeOut"] > 0:
                 fo = min(edit["fadeOut"], out_duration)
                 chain.append(f"afade=t=out:st={max(0.0, out_duration - fo):.3f}:d={fo:.3f}")
-            if ducking:
+            if ducking and not duck_from_vo:
                 filters.append(f"{src}{','.join(chain)},asplit=2[voice][duckkey]")
             else:
                 filters.append(f"{src}{','.join(chain)}[voice]")
             mix_inputs.append("[voice]")
+        if has_vo:
+            vo_vol = max(0.0, min(1.0, num(audio_cfg.get("voiceoverVolume"), 1.0)))
+            vo_delay = int(max(0.0, num(audio_cfg.get("voiceoverStart"), 0.0)) * 1000)
+            vo_chain = f"[{vo_idx}:a]aresample=48000,volume={vo_vol:.3f},adelay={vo_delay}:all=1"
+            if duck_from_vo:
+                # Padded so a voice-over shorter than the clip does not cut the music off
+                filters.append(f"{vo_chain},asplit=2[vo][dkraw];[dkraw]apad[duckkey]")
+            else:
+                filters.append(f"{vo_chain}[vo]")
+            mix_inputs.append("[vo]")
         if has_shutter:
             filters.append(f"[{shutter_idx}:a]volume=1.0[sfx]")
             mix_inputs.append("[sfx]")

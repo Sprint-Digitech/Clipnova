@@ -38,7 +38,8 @@ export default function RegisterPage() {
         return;
       }
 
-      router.push(data.user?.role === "ADMIN" ? "/admin" : "/dashboard");
+      // Users see the introduction first, then go Home from there
+      router.push(data.user?.role === "ADMIN" ? "/admin" : "/");
       router.refresh();
     } catch (err: any) {
       setError(err.message);

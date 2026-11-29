@@ -8,8 +8,22 @@ interface CaptioningWizardProps {
   projectTitle: string;
   sourceVideo: string;
   duration: number;
-  onComplete: (options?: { hookOpener?: boolean; autoEmojis?: boolean; snappyStart?: boolean }) => void;
+  onComplete: (options?: WizardOptions) => void;
+  /** Cancel button: stops a running transcription, then closes the wizard */
   onCancel: () => void;
+  /** Back arrow while transcription runs: leave it running in the background */
+  onLeave: () => void;
+  /** Called once the transcription job is queued, so the caller can remember it */
+  onJobStarted?: (jobId: string, options: WizardOptions) => void;
+  /** Re-attach to a transcription that is already running (user came back) */
+  resumeJobId?: string | null;
+  initialOptions?: WizardOptions;
+}
+
+export interface WizardOptions {
+  hookOpener?: boolean;
+  autoEmojis?: boolean;
+  snappyStart?: boolean;
 }
 
 // Languages written in Devanagari can be shown in English letters (Hinglish)
@@ -37,16 +51,23 @@ export default function CaptioningWizard({
   duration,
   onComplete,
   onCancel,
+  onLeave,
+  onJobStarted,
+  resumeJobId,
+  initialOptions,
 }: CaptioningWizardProps) {
   // Wizard Steps: 1: Uploading, 2: Language, 3: AI Extras, 4: Transcribe, 5: Build
-  const [currentStep, setCurrentStep] = useState<number>(2);
+  const [currentStep, setCurrentStep] = useState<number>(resumeJobId ? 4 : 2);
+  // The transcription job this wizard is waiting on (null until started)
+  const jobIdRef = useRef<string | null>(resumeJobId ?? null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   // Language Detection (Step 2). "" means let Whisper auto-detect while transcribing.
   const [detected, setDetected] = useState<{ code: string; name: string } | null>(null);
   const [detectError, setDetectError] = useState<string | null>(null);
   const [selectedLang, setSelectedLang] = useState<string>("");
   const [showInEnglishLetters, setShowInEnglishLetters] = useState<boolean>(true);
-  const [isDetectingLang, setIsDetectingLang] = useState<boolean>(true);
+  const [isDetectingLang, setIsDetectingLang] = useState<boolean>(!resumeJobId);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Stop polling if the wizard unmounts
@@ -63,13 +84,15 @@ export default function CaptioningWizard({
   const canTransliterate = DEVANAGARI_LANGUAGES.includes(selectedLang);
 
   // AI Extras (Step 3)
-  const [hookOpener, setHookOpener] = useState<boolean>(false);
-  const [autoEmojis, setAutoEmojis] = useState<boolean>(true);
-  const [snappyStart, setSnappyStart] = useState<boolean>(true);
+  const [hookOpener, setHookOpener] = useState<boolean>(initialOptions?.hookOpener ?? false);
+  const [autoEmojis, setAutoEmojis] = useState<boolean>(initialOptions?.autoEmojis ?? true);
+  const [snappyStart, setSnappyStart] = useState<boolean>(initialOptions?.snappyStart ?? true);
 
   // Transcription (Step 4 & 5)
-  const [transcribeProgress, setTranscribeProgress] = useState<number>(0);
-  const [statusMessage, setStatusMessage] = useState<string>("Initializing speech engine...");
+  const [transcribeProgress, setTranscribeProgress] = useState<number>(resumeJobId ? 15 : 0);
+  const [statusMessage, setStatusMessage] = useState<string>(
+    resumeJobId ? "Still working on your captions..." : "Initializing speech engine..."
+  );
   const [error, setError] = useState<string | null>(null);
 
   // While We Work Carousel State
@@ -85,6 +108,7 @@ export default function CaptioningWizard({
 
   // Run fast language detection on load
   useEffect(() => {
+    if (resumeJobId) return;
     const detect = async () => {
       try {
         const res = await fetch(`/api/projects/${projectId}/detect-language`, {
@@ -107,6 +131,67 @@ export default function CaptioningWizard({
     };
     detect();
   }, [projectId]);
+
+  // Poll a transcription job until it finishes
+  const watchJob = (jobId: string) => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    const pollInterval = setInterval(async () => {
+      try {
+        const jobRes = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
+        if (jobRes.ok) {
+          const { job } = await jobRes.json();
+          setTranscribeProgress(job.progress || 15);
+
+          if (job.progress > 80) {
+            setCurrentStep(5);
+            setStatusMessage("Building word-synced karaoke captions...");
+          } else if (job.progress > 40) {
+            setStatusMessage("Transcribing audio with faster-whisper...");
+          }
+
+          if (job.status === "COMPLETED") {
+            clearInterval(pollInterval);
+            jobIdRef.current = null;
+            setTranscribeProgress(100);
+            setTimeout(() => {
+              onComplete({ hookOpener, autoEmojis, snappyStart });
+            }, 800);
+          } else if (job.status === "FAILED" || job.status === "CANCELLED") {
+            clearInterval(pollInterval);
+            jobIdRef.current = null;
+            setError(job.error || "Transcription failed");
+          }
+        }
+      } catch (err) {
+        console.error("Polling error:", err);
+      }
+    }, 1000);
+    pollRef.current = pollInterval;
+  };
+
+  // Came back while a transcription was still running: keep watching it
+  useEffect(() => {
+    if (resumeJobId) watchJob(resumeJobId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeJobId]);
+
+  // Back arrow: a running transcription keeps going on the server
+  const handleBack = () => {
+    if (jobIdRef.current) onLeave();
+    else onCancel();
+  };
+
+  // Cancel: actually stop the transcription
+  const handleCancel = async () => {
+    const jobId = jobIdRef.current;
+    if (jobId) {
+      setIsCancelling(true);
+      if (pollRef.current) clearInterval(pollRef.current);
+      await fetch(`/api/jobs/${jobId}`, { method: "DELETE" }).catch(() => {});
+      jobIdRef.current = null;
+    }
+    onCancel();
+  };
 
   // Handle continuing from Language step to AI Extras
   const handleLanguageContinue = () => {
@@ -139,37 +224,9 @@ export default function CaptioningWizard({
 
       const { jobId } = await res.json();
 
-      if (pollRef.current) clearInterval(pollRef.current);
-      const pollInterval = setInterval(async () => {
-        try {
-          const jobRes = await fetch(`/api/jobs/${jobId}`);
-          if (jobRes.ok) {
-            const { job } = await jobRes.json();
-            setTranscribeProgress(job.progress || 15);
-
-            if (job.progress > 80) {
-              setCurrentStep(5);
-              setStatusMessage("Building word-synced karaoke captions...");
-            } else if (job.progress > 40) {
-              setStatusMessage("Transcribing audio with faster-whisper...");
-            }
-
-            if (job.status === "COMPLETED") {
-              clearInterval(pollInterval);
-              setTranscribeProgress(100);
-              setTimeout(() => {
-                onComplete({ hookOpener, autoEmojis, snappyStart });
-              }, 800);
-            } else if (job.status === "FAILED" || job.status === "CANCELLED") {
-              clearInterval(pollInterval);
-              setError(job.error || "Transcription failed");
-            }
-          }
-        } catch (err) {
-          console.error("Polling error:", err);
-        }
-      }, 1000);
-      pollRef.current = pollInterval;
+      jobIdRef.current = jobId;
+      onJobStarted?.(jobId, { hookOpener, autoEmojis, snappyStart });
+      watchJob(jobId);
     } catch (err: any) {
       setError(err.message);
     }
@@ -181,7 +238,8 @@ export default function CaptioningWizard({
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-ink-600/60 bg-ink-950 px-4 z-40">
         <div className="flex items-center gap-3">
           <button
-            onClick={onCancel}
+            onClick={handleBack}
+            title="Back (captions keep generating in the background)"
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-600/80 bg-ink-800 text-paper/75 hover:text-paper transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -476,10 +534,11 @@ export default function CaptioningWizard({
           {/* Bottom Cancel Link */}
           <div className="p-6 pt-0">
             <button
-              onClick={onCancel}
-              className="text-xs text-paper/75 hover:text-paper transition-colors"
+              onClick={handleCancel}
+              disabled={isCancelling}
+              className="text-xs text-paper/75 hover:text-paper transition-colors disabled:opacity-50"
             >
-              Cancel
+              {isCancelling ? "Cancelling..." : "Cancel"}
             </button>
           </div>
         </div>

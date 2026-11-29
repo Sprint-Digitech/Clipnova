@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ClipCaption AI - Self-Hosted Video Editor",
+  title: "Vocalix Studio - AI Captions for Short-Form Video",
   description: "Next-generation local AI video editor for auto-captions, word animations, and hook openers.",
 };
 

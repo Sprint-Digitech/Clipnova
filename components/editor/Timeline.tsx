@@ -15,6 +15,7 @@ import {
   Music,
   Eye,
   Plus,
+  Mic,
 } from "lucide-react";
 
 const formatClock = (t: number) => `${Math.floor(t / 60)}:${(Math.floor(t) % 60).toString().padStart(2, "0")}`;
@@ -185,7 +186,7 @@ export default function Timeline() {
   }
 
   return (
-    <div className="flex h-56 shrink-0 flex-col border-t border-ink-600/80 bg-ink-900 select-none">
+    <div className="flex h-64 shrink-0 flex-col border-t border-ink-600/80 bg-ink-900 select-none">
       {/* Timeline Controls Header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-ink-600/80 bg-ink-800 px-4 text-xs">
         <div className="flex items-center gap-3">
@@ -251,6 +252,15 @@ export default function Timeline() {
               Music
             </span>
           </div>
+          <div
+            onClick={() => setActiveTab("voice")}
+            className="h-10 border-b border-ink-600/60 px-3 flex items-center justify-between text-paper cursor-pointer hover:bg-ink-600/40 transition-colors"
+          >
+            <span className="flex items-center gap-1.5">
+              <Mic className="h-3 w-3 text-coral-500" />
+              Voice
+            </span>
+          </div>
         </div>
 
         {/* Scrollable Timeline Area with Drag Scrubbing */}
@@ -313,6 +323,32 @@ export default function Timeline() {
               ) : (
                 <div className="flex items-center h-full text-[10px] text-paper/60 hover:text-coral-500 pl-2 transition-colors">
                   + Add background music
+                </div>
+              )}
+            </div>
+
+            {/* Track 4: Voice-over (export time -> source time for this source-time timeline) */}
+            <div
+              onClick={() => setActiveTab("voice")}
+              className="h-10 border-b border-ink-600/60 relative p-1 cursor-pointer hover:bg-ink-700/30"
+            >
+              {audio.voiceoverUrl ? (
+                <div
+                  className="absolute top-1 bottom-1 rounded-lg bg-coral-500/40 border border-coral-400/60 px-2 flex items-center overflow-hidden whitespace-nowrap text-[10px] font-bold text-cream"
+                  style={{
+                    left: `${(Math.min(timing.trimEnd, timing.effectiveStart + (audio.voiceoverStart || 0) * timing.speed) / totalDuration) * 100}%`,
+                    width: `${(Math.max(0, Math.min(
+                      (audio.voiceoverDuration || timing.exportDuration) * timing.speed,
+                      timing.trimEnd - timing.effectiveStart - (audio.voiceoverStart || 0) * timing.speed
+                    )) / totalDuration) * 100}%`,
+                  }}
+                >
+                  <Mic className="h-3 w-3 mr-1 shrink-0" />
+                  {audio.voiceoverName || "Voice-over"} ({Math.round((audio.voiceoverVolume ?? 1) * 100)}%)
+                </div>
+              ) : (
+                <div className="flex items-center h-full text-[10px] text-paper/60 hover:text-coral-500 pl-2 transition-colors">
+                  + Add voice-over
                 </div>
               )}
             </div>
