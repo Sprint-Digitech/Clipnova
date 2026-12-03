@@ -12,6 +12,10 @@ import StorageService from "@/lib/storage";
  * Captions are never read or changed here.
  *
  *   GET  ?lang=hindi|hinglish|english  -> { status: "idle" | "running" | "done" | "failed", ... }
+ *                                         done also carries segments: [{ start, end, text }] (seconds)
+ *                                         and edited: true when the user changed the text
+ *   PUT  { lang, segments, text }      -> saves the user's edits for that language
+ *   PUT  { lang, reset: true }         -> drops the edits, back to what was heard
  *   POST { lang }                      -> starts the worker (no-op if already running/done)
  */
 
@@ -47,10 +51,18 @@ const cachePath = (projectId: string, mode: Mode) =>
 async function readCache(projectId: string, mode: Mode, sourceVideo: string): Promise<any | null> {
   try {
     const data = JSON.parse(await fs.readFile(cachePath(projectId, mode), "utf-8"));
-    return data.sourceVideo === sourceVideo ? data : null;
+    // Caches written before timed lines existed are treated as stale
+    return data.sourceVideo === sourceVideo && Array.isArray(data.segments) ? data : null;
   } catch {
     return null;
   }
+}
+
+function segmentsFor(data: any, lang: Lang) {
+  const key = lang === "english" ? "english" : lang === "hinglish" ? "hinglish" : "original";
+  return (data.segments || [])
+    .map((s: any) => ({ start: s.start, end: s.end, text: (s[key] || "").trim() }))
+    .filter((s: any) => s.text);
 }
 
 function textFor(data: any, lang: Lang): string {
@@ -78,7 +90,14 @@ async function statusFor(projectId: string, lang: Lang, sourceVideo: string) {
   const mode = modeFor(lang);
   const cached = await readCache(projectId, mode, sourceVideo);
   if (cached) {
-    return { status: "done", text: textFor(cached, lang), languageName: cached.languageName };
+    const edit = cached.edits?.[lang];
+    return {
+      status: "done",
+      text: typeof edit?.text === "string" ? edit.text : textFor(cached, lang),
+      segments: Array.isArray(edit?.segments) ? edit.segments : segmentsFor(cached, lang),
+      edited: !!edit,
+      languageName: cached.languageName,
+    };
   }
   const run = runs.get(runKey(projectId, mode));
   if (run && run.sourceVideo === sourceVideo) {
@@ -174,4 +193,47 @@ export async function POST(req: NextRequest, { params }: Params) {
   });
 
   return NextResponse.json({ status: "running", progress: state.progress, message: state.message });
+}
+
+const MAX_TEXT_CHARS = 200_000;
+
+function cleanSegments(value: unknown) {
+  if (!Array.isArray(value) || value.length > 5000) return null;
+  const out = [];
+  for (const s of value) {
+    const start = Number(s?.start);
+    const end = Number(s?.end);
+    if (!isFinite(start) || !isFinite(end) || end < start) return null;
+    out.push({ start, end, text: String(s?.text ?? "").slice(0, 5000) });
+  }
+  return out;
+}
+
+export async function PUT(req: NextRequest, { params }: Params) {
+  const { id: projectId } = await params;
+  const body = await req.json().catch(() => ({}));
+  const lang = parseLang(body.lang);
+  if (!lang) return NextResponse.json({ error: "Unknown language" }, { status: 400 });
+
+  const loaded = await loadProject(projectId);
+  if ("error" in loaded) return loaded.error;
+
+  const mode = modeFor(lang);
+  const cached = await readCache(projectId, mode, loaded.sourceVideo);
+  if (!cached) return NextResponse.json({ error: "Script is not ready yet." }, { status: 409 });
+
+  const edits = { ...(cached.edits || {}) };
+  if (body.reset) {
+    delete edits[lang];
+  } else {
+    const segments = cleanSegments(body.segments);
+    if (!segments) return NextResponse.json({ error: "Invalid timed lines" }, { status: 400 });
+    if (typeof body.text !== "string" || body.text.length > MAX_TEXT_CHARS) {
+      return NextResponse.json({ error: "Invalid script text" }, { status: 400 });
+    }
+    edits[lang] = { segments, text: body.text };
+  }
+
+  await fs.writeFile(cachePath(projectId, mode), JSON.stringify({ ...cached, edits }), "utf-8");
+  return NextResponse.json(await statusFor(projectId, lang, loaded.sourceVideo));
 }

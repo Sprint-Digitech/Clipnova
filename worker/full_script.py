@@ -1,5 +1,6 @@
 """
-Full script of a video as plain paragraphs, independent of the caption segments.
+Full script of a video as plain paragraphs plus timed lines (start/end of every
+spoken phrase), independent of the caption segments.
 
   --mode original  -> spoken language as is (Hindi in Devanagari) plus a Hinglish copy
   --mode english   -> English translation (Whisper's translate task)
@@ -56,6 +57,20 @@ def build_paragraphs(parts):
     return "\n\n".join(paragraphs)
 
 
+def build_timed_lines(parts, key, convert=None):
+    """parts: list of (start, end, text). One entry per spoken phrase with its exact time."""
+    lines = []
+    for start, end, text in parts:
+        if not text:
+            continue
+        lines.append({
+            "start": round(float(start), 2),
+            "end": round(float(end), 2),
+            key: convert(text) if convert else text,
+        })
+    return lines
+
+
 def build_script(video_path, mode, language=None):
     report_progress(5, "Extracting audio")
     audio = extract_audio_numpy(video_path)
@@ -97,9 +112,14 @@ def build_script(video_path, mode, language=None):
     }
     if mode == "english":
         result["english"] = text
+        result["segments"] = build_timed_lines(parts, "english")
     else:
         result["original"] = text
         result["hinglish"] = transliterate_to_hinglish(text)
+        segments = build_timed_lines(parts, "original")
+        for seg in segments:
+            seg["hinglish"] = transliterate_to_hinglish(seg["original"])
+        result["segments"] = segments
     report_progress(99, "Script ready")
     return result
 

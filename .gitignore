@@ -51,3 +51,6 @@ bin/*.exe
 # TypeScript incremental build cache
 *.tsbuildinfo
 worker/models/
+
+# Isolated Python env for the Indic Parler-TTS voice model
+worker/.venv-tts/

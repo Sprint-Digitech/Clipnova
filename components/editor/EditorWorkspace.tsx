@@ -302,26 +302,26 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-900 text-paper select-none">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-ink-900 text-paper select-none md:h-screen">
       {/* Top Navbar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-ink-600/80 bg-ink-800 px-4 z-40">
-        <div className="flex items-center gap-3">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-ink-600/80 bg-ink-800 px-2 z-40 md:gap-0 md:px-4">
+        <div className="flex min-w-0 items-center gap-2 md:gap-3">
           <Link
             href="/dashboard"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-600 bg-ink-900 text-paper/75 hover:text-paper transition-colors"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-ink-600 bg-ink-900 text-paper/75 hover:text-paper transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
           </Link>
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-sm text-paper">{projectTitle}</span>
-            <span className="rounded-md bg-ink-600 px-2 py-0.5 text-[10px] font-semibold text-coral-500 border border-coral-500/20">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-semibold text-sm text-paper md:overflow-visible md:whitespace-normal">{projectTitle}</span>
+            <span className="hidden rounded-md bg-ink-600 md:inline px-2 py-0.5 text-[10px] font-semibold text-coral-500 border border-coral-500/20">
               {aspectRatio}
             </span>
           </div>
         </div>
 
         {/* Center Actions: Undo / Redo */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5 md:gap-1.5">
           <button
             onClick={undo}
             disabled={history.length === 0}
@@ -341,46 +341,47 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
           <button
             onClick={() => setShowHelpModal(true)}
             title="Shortcuts & Help"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-paper/75 hover:text-paper hover:bg-ink-600"
+            className="hidden md:flex h-8 w-8 items-center justify-center rounded-lg text-paper/75 hover:text-paper hover:bg-ink-600"
           >
             <HelpCircle className="h-4 w-4" />
           </button>
         </div>
 
         {/* Right Primary Action */}
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-1.5 md:gap-3">
           <button
             onClick={() => setIsScriptOpen(true)}
             disabled={!videoUrl}
             title="Everything said in the video as one script (Hindi / Hinglish / English)"
-            className="flex items-center gap-2 rounded-xl border border-ink-500 bg-ink-900 px-4 py-1.5 text-xs font-semibold text-paper hover:border-coral-500/50 hover:text-paper transition-all disabled:opacity-40"
+            className="flex items-center gap-2 rounded-xl border border-ink-500 bg-ink-900 px-2.5 py-2 text-xs font-semibold text-paper hover:border-coral-500/50 hover:text-paper transition-all disabled:opacity-40 md:px-4 md:py-1.5"
           >
             <FileText className="h-3.5 w-3.5" />
-            Full Script
+            <span className="hidden md:inline">Full Script</span>
           </button>
           <button
             onClick={() => setIsPreviewMode(true)}
             disabled={!videoUrl}
             title="Watch the video with captions full screen"
-            className="flex items-center gap-2 rounded-xl border border-ink-500 bg-ink-900 px-4 py-1.5 text-xs font-semibold text-paper hover:border-coral-500/50 hover:text-paper transition-all disabled:opacity-40"
+            className="flex items-center gap-2 rounded-xl border border-ink-500 bg-ink-900 px-2.5 py-2 text-xs font-semibold text-paper hover:border-coral-500/50 hover:text-paper transition-all disabled:opacity-40 md:px-4 md:py-1.5"
           >
             <Eye className="h-3.5 w-3.5" />
-            Preview
+            <span className="hidden md:inline">Preview</span>
           </button>
           <button
             onClick={() => setIsExportModalOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-coral-400 px-4 py-1.5 text-xs font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow active:scale-[0.98]"
+            className="flex items-center gap-2 rounded-xl bg-coral-400 px-3 py-2 text-xs font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow active:scale-[0.98] md:px-4 md:py-1.5"
           >
             <Download className="h-3.5 w-3.5" />
-            Export &gt;
+            Export<span className="hidden md:inline"> &gt;</span>
           </button>
         </div>
       </header>
 
       {/* Editor Body */}
-      <div className="flex flex-1 overflow-hidden">
+      {/* Phone: preview on top, panel below, tool bar at the bottom. md+: unchanged desktop layout */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {/* Left Vertical Icon Bar matching ClipCaption */}
-        <aside className="flex w-16 shrink-0 flex-col items-center gap-3 overflow-y-auto overflow-x-hidden border-r border-ink-600/80 bg-ink-900 py-3 z-30">
+        <aside className="order-3 flex w-full shrink-0 flex-row items-center gap-1 overflow-x-auto overflow-y-hidden border-t border-ink-600/80 bg-ink-900 px-2 py-1.5 z-30 md:order-none md:w-16 md:flex-col md:gap-3 md:overflow-y-auto md:overflow-x-hidden md:border-t-0 md:border-r md:px-0 md:py-3">
           {[
             { id: "style", label: "Style", icon: Sparkles },
             { id: "fonts", label: "Fonts", icon: Type },
@@ -412,17 +413,19 @@ export default function EditorWorkspace({ initialProject }: EditorWorkspaceProps
         </aside>
 
         {/* Left Drawer Panel */}
-        <div className="w-80 shrink-0 border-r border-ink-600/80 bg-ink-800 overflow-hidden flex flex-col z-20">
+        <div className="order-2 min-h-0 w-full flex-1 border-t border-ink-600/80 bg-ink-800 overflow-hidden flex flex-col z-20 md:order-none md:w-80 md:flex-none md:shrink-0 md:border-t-0 md:border-r">
           {renderActivePanel()}
         </div>
 
         {/* Center Preview and Bottom Timeline Area */}
-        <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="order-1 flex h-[40dvh] shrink-0 flex-col overflow-hidden md:order-none md:h-auto md:flex-1 md:shrink">
           {/* Video Preview */}
           <VideoPreview />
 
-          {/* Timeline */}
-          <Timeline />
+          {/* Timeline (hidden on phones: the preview has its own play controls) */}
+          <div className="hidden md:contents">
+            <Timeline />
+          </div>
         </div>
       </div>
 

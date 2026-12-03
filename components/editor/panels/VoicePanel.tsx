@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore } from "@/stores/useEditorStore";
 import { VOICES, VoiceLanguage, MAX_VOICEOVER_CHARS } from "@/lib/voices";
+import { parseTimedScript, timedText, formatClock } from "@/lib/timedScript";
 import {
   Mic,
   Play,
@@ -17,6 +18,7 @@ import {
   Check,
   User,
   Baby,
+  Clock,
 } from "lucide-react";
 
 interface VoiceJob {
@@ -27,6 +29,8 @@ interface VoiceJob {
   url: string | null;
   voiceId?: string;
   duration: number | null;
+  timed?: boolean;
+  squeezed?: number;
 }
 
 // Survives switching panels (the panel unmounts)
@@ -78,6 +82,8 @@ export default function VoicePanel() {
   const voices = VOICES.filter((v) => v.language === language);
   const isGenerating = job?.status === "PROCESSING";
   const isAdded = Boolean(result?.url && audio.voiceoverUrl === result.url);
+  const timedLines = parseTimedScript(text);
+  const spokenChars = timedLines ? timedLines.reduce((n, l) => n + l.text.length, 0) : text.length;
 
   /** Start a voice job and wait for it to finish. */
   const runJob = async (body: object, onProgress?: (j: VoiceJob) => void): Promise<VoiceJob> => {
@@ -165,7 +171,9 @@ export default function VoicePanel() {
         data = await res.json();
       }
       if (!res.ok || data.status !== "done") throw new Error(data.error || "Could not load the Full Script");
-      if (aliveRef.current) setText(data.text || "");
+      // Timed lines keep the voice in step with the video; the times are never spoken
+      const filled = data.segments?.length ? timedText(data.segments) : data.text || "";
+      if (aliveRef.current) setText(filled);
     } catch (err: any) {
       if (aliveRef.current) setError(err.message);
     } finally {
@@ -279,17 +287,27 @@ export default function VoicePanel() {
           </div>
           <textarea
             value={text}
-            onChange={(e) => setText(e.target.value.slice(0, MAX_VOICEOVER_CHARS))}
+            onChange={(e) => setText(e.target.value.slice(0, MAX_VOICEOVER_CHARS * 2))}
             rows={8}
             placeholder={language === "hindi" ? "यहाँ अपनी स्क्रिप्ट लिखें या पेस्ट करें..." : "Write or paste your script here..."}
             className="w-full resize-y rounded-xl border border-ink-600 bg-ink-900 p-3 text-xs leading-relaxed text-paper placeholder:text-paper/40 focus:border-coral-400 focus:outline-none"
           />
           <div className="flex justify-between text-[10px] text-paper/50">
             <span>{language === "hindi" ? "Hindi voices read Devanagari (हिंदी) best." : ""}</span>
-            <span>
-              {text.length}/{MAX_VOICEOVER_CHARS}
+            <span className={spokenChars > MAX_VOICEOVER_CHARS ? "text-red-400" : ""}>
+              {spokenChars}/{MAX_VOICEOVER_CHARS}
             </span>
           </div>
+          {timedLines && (
+            <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-coral-500/30 bg-coral-500/5 p-2 text-[10px] text-paper/80">
+              <Clock className="h-3 w-3 shrink-0 mt-0.5 text-coral-500" />
+              <span>
+                Timed script: {timedLines.length} lines, {formatClock(timedLines[0].start)} to{" "}
+                {formatClock(timedLines[timedLines.length - 1].end)}. Each line is spoken at its own time in the
+                video; the times are not read out.
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Speed */}
@@ -311,7 +329,7 @@ export default function VoicePanel() {
         {/* Generate */}
         <button
           onClick={handleGenerate}
-          disabled={!text.trim() || isGenerating}
+          disabled={!text.trim() || isGenerating || spokenChars > MAX_VOICEOVER_CHARS}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-coral-400 px-4 py-2.5 text-xs font-semibold text-cream hover:bg-coral-300 transition-all shadow-glow disabled:opacity-40"
         >
           {isGenerating ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
@@ -338,6 +356,12 @@ export default function VoicePanel() {
               Your voice-over{result.duration ? ` (${result.duration.toFixed(1)}s)` : ""}
             </span>
             <audio src={result.url} controls preload="metadata" className="w-full h-9" />
+            {result.timed && (
+              <p className="text-[10px] text-paper/60">
+                Follows the video timing. Add it at 0s.
+                {result.squeezed ? ` ${result.squeezed} long line(s) were spoken faster to stay on time.` : ""}
+              </p>
+            )}
             <div className="flex gap-2">
               <a
                 href={result.url}

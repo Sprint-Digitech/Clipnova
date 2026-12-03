@@ -6,13 +6,17 @@ import prisma from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import StorageService from "@/lib/storage";
 import { findVoice, MAX_VOICEOVER_CHARS, VOICE_SAMPLE_TEXT } from "@/lib/voices";
+import { parseTimedScript } from "@/lib/timedScript";
 
 /**
  * Local voice-over (worker/voiceover.py, Kokoro model on this machine; nothing
  * leaves the server). Each run is a Job of type VOICEOVER whose outputPath is the
  * MP3 in uploads, so /uploads/<file> is served only to the project owner.
  *
- *   POST { text, voiceId, speed }   -> { job }       full voice-over
+ *   POST { text, voiceId, speed }   -> { job }       full voice-over. When the text carries
+ *                                                    timestamps ([00:03.20 - 00:06.85] ... or SRT),
+ *                                                    every line is spoken at its own time and the
+ *                                                    timestamps themselves are never read out.
  *   POST { sample: true, voiceId }  -> { job }       short cached voice sample
  *   GET  ?job=<id>                  -> { job }       status / result
  */
@@ -41,7 +45,7 @@ const publicJob = (job: { id: string; status: string; progress: number; error: s
   url: job.status === "COMPLETED" ? job.outputPath : null,
   ...(() => {
     const p = parsePayload(job.payload);
-    return { voiceId: p.voiceId, duration: p.duration ?? null, sample: Boolean(p.sample) };
+    return { voiceId: p.voiceId, duration: p.duration ?? null, sample: Boolean(p.sample), timed: Boolean(p.timed), squeezed: p.squeezed ?? 0 };
   })(),
 });
 
@@ -76,7 +80,10 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!voice) return NextResponse.json({ error: "Choose a voice." }, { status: 400 });
 
   const sample = body.sample === true;
-  const text = sample ? VOICE_SAMPLE_TEXT[voice.language] : String(body.text ?? "").trim();
+  const rawText = sample ? VOICE_SAMPLE_TEXT[voice.language] : String(body.text ?? "").trim();
+  const timed = sample ? null : parseTimedScript(rawText);
+  // In a timed script only the spoken words count toward the limit
+  const text = timed ? timed.map((l) => l.text).join("\n") : rawText;
   if (!text) return NextResponse.json({ error: "Write or paste a script first." }, { status: 400 });
   if (text.length > MAX_VOICEOVER_CHARS) {
     return NextResponse.json({ error: `Script is too long (max ${MAX_VOICEOVER_CHARS} characters).` }, { status: 400 });
@@ -99,7 +106,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     }
   }
 
-  const payload = { voiceId: voice.id, speed, sample };
+  const payload = { voiceId: voice.id, speed, sample, timed: Boolean(timed) };
   const job = await prisma.job.create({
     data: { projectId, type: "VOICEOVER", status: "PROCESSING", progress: 1, payload: JSON.stringify(payload) },
   });
@@ -108,14 +115,14 @@ export async function POST(req: NextRequest, { params }: Params) {
   const outputPath = StorageService.getUploadPath(filename);
   await fs.mkdir(TEMP_DIR, { recursive: true });
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  const textFile = path.join(TEMP_DIR, `voiceover_${job.id}.txt`);
-  await fs.writeFile(textFile, text, "utf-8");
+  const textFile = path.join(TEMP_DIR, `voiceover_${job.id}.${timed ? "json" : "txt"}`);
+  await fs.writeFile(textFile, timed ? JSON.stringify(timed) : text, "utf-8");
 
   const child = spawn(
     PYTHON_PATH,
     [
       SCRIPT_PATH,
-      "--text-file", textFile,
+      timed ? "--segments-file" : "--text-file", textFile,
       "--output", outputPath,
       "--voice", voice.kokoroVoice,
       "--lang", voice.lang,
@@ -129,6 +136,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   let stderrTail = "";
   let lastProgress = 1;
   let duration: number | null = null;
+  let squeezed = 0;
   let finished = false;
 
   const finish = async (ok: boolean, error = "") => {
@@ -143,7 +151,7 @@ export async function POST(req: NextRequest, { params }: Params) {
             status: "COMPLETED",
             progress: 100,
             outputPath: `/uploads/${filename}`,
-            payload: JSON.stringify({ ...payload, duration }),
+            payload: JSON.stringify({ ...payload, duration, squeezed }),
           },
         });
       } else {
@@ -162,7 +170,9 @@ export async function POST(req: NextRequest, { params }: Params) {
     for (const line of lines) {
       if (line.startsWith("RESULT:")) {
         try {
-          duration = Number(JSON.parse(line.slice(7)).duration) || null;
+          const result = JSON.parse(line.slice(7));
+          duration = Number(result.duration) || null;
+          squeezed = Number(result.squeezed) || 0;
         } catch {}
         continue;
       }

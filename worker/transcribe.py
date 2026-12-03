@@ -353,6 +353,66 @@ def detect_language_only(video_path, model_size="auto"):
     }
 
 
+# No real word lasts this long. When Whisper reports one, it has skipped the speech in
+# that stretch and stretched a single word over it (seen: one word across 12-14s).
+LONG_WORD_SEC = 2.0
+# How long a word that is followed by a pause is kept on screen
+PAUSED_WORD_SEC = 1.0
+
+
+def repair_skipped_speech(model, audio, words, language):
+    """
+    words: [(word, start, end, probability)]. Every word longer than LONG_WORD_SEC is
+    transcribed again on its own window (where Whisper does hear the speech) and
+    replaced by the words found there. Without this the caption of that word stays on
+    screen for the whole stretch and everything said in it is missing.
+    """
+    kwargs = {
+        "word_timestamps": True,
+        "beam_size": 5,
+        "vad_filter": False,
+        "condition_on_previous_text": False,
+    }
+    if language:
+        kwargs["language"] = language
+
+    repaired = 0
+    # A second pass catches a long word left inside a window that was just re-checked
+    for _ in range(2):
+        out = []
+        changed = False
+        for word, start, end, prob in words:
+            if end - start <= LONG_WORD_SEC:
+                out.append((word, start, end, prob))
+                continue
+            window = audio[int(start * 16000): int(end * 16000)]
+            found = []
+            try:
+                segs, _ = model.transcribe(window, **kwargs)
+                for seg in segs:
+                    for w in seg.words or []:
+                        if w.word.strip():
+                            found.append((w.word, start + w.start, min(end, start + w.end), w.probability))
+            except Exception as e:
+                log(f"Could not re-check {start:.1f}-{end:.1f}s: {e}")
+            if len(found) > 1:
+                out.extend(found)
+                repaired += 1
+                changed = True
+            else:
+                out.append((word, start, end, prob))
+        words = out
+        if not changed:
+            break
+
+    # Still too long: a pause after the word (music, silence). End the word early so its
+    # caption is not left on screen through the pause.
+    words = [(w, s, min(e, s + PAUSED_WORD_SEC), p) for w, s, e, p in words]
+    if repaired:
+        log(f"Recovered speech Whisper had skipped in {repaired} place(s)")
+    return words
+
+
 def transcribe_video(video_path, model_size="auto", target_words_per_line=4, language=None, show_in_english_letters=False):
     model_name = resolve_model_name(model_size)
     log(f"Extracting audio from {video_path}...")
@@ -383,7 +443,8 @@ def transcribe_video(video_path, model_size="auto", target_words_per_line=4, lan
             for w in seg.words or []:
                 words.append((w.word, w.start, w.end, w.probability))
             if duration_sec > 0:
-                report_progress(min(95, 25 + int(70 * seg.end / duration_sec)), "Transcribing speech")
+                report_progress(min(92, 25 + int(67 * seg.end / duration_sec)), "Transcribing speech")
+        words = repair_skipped_speech(model, audio, words, language or info.language)
         return info, words
 
     info, words = run_with_device_fallback(model_name, run)
