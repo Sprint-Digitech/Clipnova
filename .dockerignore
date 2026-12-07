@@ -1,0 +1,17 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+bin/*.exe
+public/uploads
+public/exports
+temp
+worker/models
+worker/.venv*
+worker/__pycache__
+scripts/*.wav
+scripts/*.json

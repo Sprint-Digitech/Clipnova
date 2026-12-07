@@ -1,0 +1,46 @@
+name: clipnova
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: clipnova-app:latest
+    container_name: clipnova-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: file:/data/db/clipnova.db
+      COOKIE_SECURE: "true"
+      # Use the GPU only when this much memory is free, so the HR agent (vLLM) never runs out.
+      GPU_MIN_FREE_MB: "3500"
+    volumes:
+      - /opt/clipnova/data:/data
+    ports:
+      - "127.0.0.1:3000:3000"
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks: [clipnova]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: clipnova-caddy
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/clipnova/caddy/data:/data
+      - /opt/clipnova/caddy/config:/config
+    networks: [clipnova]
+
+networks:
+  clipnova:
+    name: clipnova

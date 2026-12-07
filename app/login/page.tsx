@@ -78,12 +78,14 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wider text-paper/75 mb-1.5">
-              Email Address
+              Email or Username
             </label>
             <div className="relative">
               <Mail className="absolute left-3 top-3 h-4 w-4 text-paper/60" />
               <input
-                type="email"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

@@ -127,7 +127,11 @@ def remove_vocals(mix, progress_start, progress_end):
     import onnxruntime as ort
 
     model_path = ensure_model()
+    from gpu_guard import gpu_allowed
+
     providers = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider") if p in ort.get_available_providers()]
+    if "CUDAExecutionProvider" in providers and not gpu_allowed("vocal remover"):
+        providers.remove("CUDAExecutionProvider")
     providers.append("CPUExecutionProvider")
     session = ort.InferenceSession(model_path, providers=providers)
     input_name = session.get_inputs()[0].name

@@ -13,8 +13,19 @@ const TEMP_DIR = path.resolve(process.env.TEMP_DIR || "./temp");
 
 // Keep track of active processes for safe cancellation. Kept on globalThis so every
 // route (and dev hot reloads) sees the same map.
-const globalJobs = globalThis as unknown as { __activeJobs?: Map<string, ChildProcess> };
-const activeJobs = (globalJobs.__activeJobs ??= new Map<string, ChildProcess>());
+// A running job is a worker process or anything else that can be stopped (e.g. a Veo request)
+type Stoppable = { kill: (signal?: NodeJS.Signals) => unknown };
+const globalJobs = globalThis as unknown as { __activeJobs?: Map<string, Stoppable> };
+const activeJobs = (globalJobs.__activeJobs ??= new Map<string, Stoppable>());
+
+/** Track a job that runs inside this server process instead of a Python worker. */
+export function trackJob(jobId: string, stop: () => void) {
+  activeJobs.set(jobId, { kill: () => stop() });
+}
+
+export function untrackJob(jobId: string) {
+  activeJobs.delete(jobId);
+}
 
 interface WorkerHandlers {
   onSuccess: () => Promise<void>;

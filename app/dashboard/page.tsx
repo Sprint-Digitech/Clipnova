@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { uploadVideoInChunks } from "@/lib/uploadClient";
+import GenerateVideoModal from "@/components/GenerateVideoModal";
 import {
   Video,
   Plus,
@@ -55,6 +56,7 @@ export default function DashboardPage() {
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -277,6 +279,14 @@ export default function DashboardPage() {
                   : "Let's make your first reel. Upload a video and we'll write the captions for you."}
               </p>
             </div>
+            <div className="flex flex-wrap gap-3">
+            <button
+              onClick={() => setIsGenerateOpen(true)}
+              className="flex w-fit items-center gap-2 rounded-2xl border border-cream/40 bg-cream/10 px-6 py-3.5 text-sm font-bold text-cream transition-all hover:bg-cream/20 active:scale-[0.98]"
+            >
+              <Sparkles className="h-4 w-4" />
+              Generate with AI
+            </button>
             <button
               onClick={openNewProject}
               className="group flex w-fit items-center gap-2 rounded-2xl bg-coral-400 px-6 py-3.5 text-sm font-bold text-cream shadow-glow transition-all hover:bg-coral-300 active:scale-[0.98]"
@@ -285,6 +295,7 @@ export default function DashboardPage() {
               New Project
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
             </button>
+            </div>
           </div>
         </section>
 
@@ -435,6 +446,8 @@ export default function DashboardPage() {
           </div>
         )}
       </main>
+
+      <GenerateVideoModal open={isGenerateOpen} onClose={() => setIsGenerateOpen(false)} />
 
       {/* New Project Modal */}
       {isModalOpen && (

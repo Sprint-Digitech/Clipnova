@@ -74,7 +74,13 @@ def load_kokoro():
     import onnxruntime as ort
     from kokoro_onnx import Kokoro
 
-    if os.environ.get("VOICEOVER_DEVICE", "auto") != "cpu" and "CUDAExecutionProvider" in ort.get_available_providers():
+    from gpu_guard import gpu_allowed
+
+    if (
+        os.environ.get("VOICEOVER_DEVICE", "auto") != "cpu"
+        and "CUDAExecutionProvider" in ort.get_available_providers()
+        and gpu_allowed("voice model")
+    ):
         try:
             # Loads the CUDA / cuDNN DLLs installed by the nvidia-* pip packages
             if hasattr(ort, "preload_dlls"):

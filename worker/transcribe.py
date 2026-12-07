@@ -25,6 +25,7 @@ def _register_cuda_dlls():
 _register_cuda_dlls()
 
 from faster_whisper import WhisperModel  # noqa: E402  (must load after the DLL paths)
+from gpu_guard import gpu_allowed  # noqa: E402
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
@@ -115,6 +116,8 @@ def run_with_device_fallback(model_name: str, fn):
     point, e.g. missing DLLs or out of memory) rerun it on the CPU.
     """
     devices = ["cuda", "cpu"] if WHISPER_DEVICE == "auto" else [WHISPER_DEVICE]
+    if "cuda" in devices and len(devices) > 1 and not gpu_allowed("Whisper"):
+        devices = ["cpu"]
     last_error = None
     for device in devices:
         try:
