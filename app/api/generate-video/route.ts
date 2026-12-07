@@ -4,6 +4,8 @@ import { getSession } from "@/lib/auth";
 import JobService from "@/lib/queue";
 import { startVeoGeneration, veoConfigured, VEO_DURATIONS, VeoOptions } from "@/lib/veo";
 
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
 /** Is AI video generation available on this server? */
 export async function GET() {
   const session = await getSession();
@@ -12,9 +14,9 @@ export async function GET() {
 }
 
 /**
- * Generate a video from a text prompt with Google Veo.
- * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8,
- *         resolution?: "720p"|"1080p", quality?: "fast"|"standard" }
+ * Generate a video from a text prompt with Gemini Omni.
+ * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15,
+ *         resolution?: "720p"|"1080p", image?: "data:image/jpeg;base64,..." }
  * Creates a project and a VIDEO_GENERATION job; poll /api/jobs/<job.id> until COMPLETED.
  */
 export async function POST(req: NextRequest) {
@@ -38,10 +40,21 @@ export async function POST(req: NextRequest) {
   const durationSeconds = VEO_DURATIONS.includes(Number(body.durationSeconds) as any)
     ? (Number(body.durationSeconds) as VeoOptions["durationSeconds"])
     : 8;
-  // 1080p is only offered for 8-second clips
-  const resolution = body.resolution === "1080p" && durationSeconds === 8 ? "1080p" : "720p";
-  const quality = body.quality === "standard" ? "standard" : "fast";
+  const resolution = body.resolution === "1080p" ? "1080p" : "720p";
   const negativePrompt = String(body.negativePrompt || "").trim().slice(0, 1000) || undefined;
+
+  // Optional photo, sent as a data URL (the browser resizes it to JPEG first)
+  let image: VeoOptions["image"];
+  if (body.image) {
+    const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image));
+    if (!match) {
+      return NextResponse.json({ error: "The photo must be a JPEG or PNG image." }, { status: 400 });
+    }
+    if ((match[2].length * 3) / 4 > MAX_IMAGE_BYTES) {
+      return NextResponse.json({ error: "The photo is too large (10 MB max)." }, { status: 400 });
+    }
+    image = { mimeType: match[1] as "image/jpeg" | "image/png", data: match[2] };
+  }
 
   // One generation at a time on this server (each one costs money and takes minutes)
   const running = await prisma.job.findMany({
@@ -67,7 +80,7 @@ export async function POST(req: NextRequest) {
       aspectRatio,
       durationSeconds,
       resolution,
-      quality,
+      image,
     });
     return NextResponse.json({ project, job }, { status: 202 });
   } catch (error: any) {

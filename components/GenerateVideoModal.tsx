@@ -2,16 +2,42 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Sparkles } from "lucide-react";
+import { AlertCircle, ImagePlus, Sparkles, X } from "lucide-react";
 
 interface Props {
   open: boolean;
   onClose: () => void;
 }
 
-const DURATIONS = [4, 6, 8];
+const DURATIONS = [4, 6, 8, 10, 15];
+const MAX_PHOTO_EDGE = 1920; // px; larger photos are scaled down before upload
 
-/** Text-to-video with Google Veo: describe the shot, wait, then open it in the editor. */
+/** Read any photo the browser can open and re-encode it as a JPEG data URL, scaled down if large. */
+async function photoToJpeg(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("This photo could not be opened. Try a JPEG or PNG."));
+      el.src = url;
+    });
+    const scale = Math.min(1, MAX_PHOTO_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("This photo could not be processed.");
+    ctx.fillStyle = "#fff"; // transparent PNGs get a white background
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Text-to-video with Gemini Omni: describe the shot, wait, then open it in the editor. */
 export default function GenerateVideoModal({ open, onClose }: Props) {
   const router = useRouter();
   const [prompt, setPrompt] = useState("");
@@ -19,7 +45,8 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9">("9:16");
   const [duration, setDuration] = useState(8);
   const [hd, setHd] = useState(false);
-  const [quality, setQuality] = useState<"fast" | "standard">("fast");
+  const [photo, setPhoto] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +79,22 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
     setBusy(false);
   }
 
+  async function pickPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // let the same file be picked again later
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please choose a photo (JPEG, PNG or WebP).");
+      return;
+    }
+    setError(null);
+    try {
+      setPhoto(await photoToJpeg(file));
+    } catch (err: any) {
+      setError(err.message || "This photo could not be opened.");
+    }
+  }
+
   async function generate(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -66,8 +109,8 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
           negativePrompt,
           aspectRatio,
           durationSeconds: duration,
-          resolution: hd && duration === 8 ? "1080p" : "720p",
-          quality,
+          resolution: hd ? "1080p" : "720p",
+          image: photo || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -114,12 +157,13 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-paper/30 backdrop-blur-md">
-      <div className="w-full max-w-lg rounded-2xl border border-ink-600 bg-ink-800 p-6 shadow-2xl">
+      <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-ink-600 bg-ink-800 p-6 shadow-2xl">
         <h2 className="mb-1 flex items-center gap-2 text-xl font-bold text-paper">
           <Sparkles className="h-5 w-5 text-coral-500" /> Generate video with AI
         </h2>
         <p className="mb-5 text-xs text-paper/75">
-          Describe the shot. Google Veo creates a short clip with sound, then it opens in the editor.
+          Describe the shot, and add a photo if you want it brought to life. Gemini Omni creates a short clip with
+          sound, then it opens in the editor.
         </p>
 
         {enabled === false && (
@@ -149,6 +193,48 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-paper/75">
+              Photo (optional)
+            </label>
+            <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={pickPhoto} />
+            {photo ? (
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={photo} alt="Selected photo" className="h-20 w-20 rounded-lg border border-ink-600 object-cover" />
+                <div className="flex flex-col gap-1.5 text-xs text-paper/75">
+                  <span>The video will be based on this photo. Say in the prompt how it should move.</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="rounded-lg border border-ink-600 px-2.5 py-1 font-semibold hover:border-coral-500/40"
+                    >
+                      Change
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setPhoto(null)}
+                      className="flex items-center gap-1 rounded-lg border border-ink-600 px-2.5 py-1 font-semibold hover:border-red-500/40"
+                    >
+                      <X className="h-3 w-3" /> Remove
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => photoInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-ink-600 bg-ink-900 px-3.5 py-3 text-sm text-paper/75 transition-colors hover:border-coral-500/60 hover:text-coral-500"
+              >
+                <ImagePlus className="h-4 w-4" /> Upload a photo to animate
+              </button>
+            )}
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-paper/75">
               Avoid (optional)
             </label>
             <input
@@ -174,7 +260,7 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
             </div>
             <div>
               <div className="mb-1.5 text-xs font-medium uppercase tracking-wider text-paper/75">Length</div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {DURATIONS.map((d) => (
                   <button key={d} type="button" disabled={busy} className={pill(duration === d)} onClick={() => setDuration(d)}>
                     {d}s
@@ -183,29 +269,12 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
               </div>
             </div>
             <div>
-              <div className="mb-1.5 text-xs font-medium uppercase tracking-wider text-paper/75">Model</div>
-              <div className="flex gap-2">
-                <button type="button" disabled={busy} className={pill(quality === "fast")} onClick={() => setQuality("fast")}>
-                  Fast
-                </button>
-                <button type="button" disabled={busy} className={pill(quality === "standard")} onClick={() => setQuality("standard")}>
-                  Best quality
-                </button>
-              </div>
-            </div>
-            <div>
               <div className="mb-1.5 text-xs font-medium uppercase tracking-wider text-paper/75">Resolution</div>
               <div className="flex gap-2">
-                <button type="button" disabled={busy} className={pill(!hd || duration !== 8)} onClick={() => setHd(false)}>
+                <button type="button" disabled={busy} className={pill(!hd)} onClick={() => setHd(false)}>
                   720p
                 </button>
-                <button
-                  type="button"
-                  disabled={busy || duration !== 8}
-                  title={duration !== 8 ? "1080p needs an 8-second clip" : undefined}
-                  className={`${pill(hd && duration === 8)} disabled:opacity-40`}
-                  onClick={() => setHd(true)}
-                >
+                <button type="button" disabled={busy} className={pill(hd)} onClick={() => setHd(true)}>
                   1080p
                 </button>
               </div>
@@ -215,7 +284,7 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
           {busy && (
             <div className="space-y-2">
               <div className="flex justify-between text-xs text-paper/75">
-                <span>{progress >= 95 ? "Preparing the editor..." : "Generating… this usually takes 1–3 minutes"}</span>
+                <span>{progress >= 95 ? "Preparing the editor..." : "Generating… this usually takes 1–4 minutes"}</span>
                 <span>{progress}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-ink-600">
