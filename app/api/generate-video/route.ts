@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import JobService from "@/lib/queue";
-import { startVeoGeneration, veoConfigured, VEO_DURATIONS, VeoOptions } from "@/lib/veo";
+import { startVeoGeneration, veoConfigured, VEO_DURATIONS, VeoOptions, VeoImage, MAX_REFERENCES } from "@/lib/veo";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -16,7 +16,8 @@ export async function GET() {
 /**
  * Generate a video from a text prompt with Gemini Omni.
  * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15,
- *         resolution?: "720p"|"1080p", image?: "data:image/jpeg;base64,..." }
+ *         resolution?: "720p"|"1080p", startFrame?: dataURL, references?: dataURL[] (max 6),
+ *         enhance?: boolean (default true), image?: dataURL (old name for startFrame) }
  * Creates a project and a VIDEO_GENERATION job; poll /api/jobs/<job.id> until COMPLETED.
  */
 export async function POST(req: NextRequest) {
@@ -43,18 +44,37 @@ export async function POST(req: NextRequest) {
   const resolution = body.resolution === "1080p" ? "1080p" : "720p";
   const negativePrompt = String(body.negativePrompt || "").trim().slice(0, 1000) || undefined;
 
-  // Optional photo, sent as a data URL (the browser resizes it to JPEG first)
-  let image: VeoOptions["image"];
-  if (body.image) {
-    const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image));
-    if (!match) {
-      return NextResponse.json({ error: "The photo must be a JPEG or PNG image." }, { status: 400 });
-    }
-    if ((match[2].length * 3) / 4 > MAX_IMAGE_BYTES) {
-      return NextResponse.json({ error: "The photo is too large (10 MB max)." }, { status: 400 });
-    }
-    image = { mimeType: match[1] as "image/jpeg" | "image/png", data: match[2] };
+  // Optional photos, sent as data URLs (the browser resizes them to JPEG first)
+  function parseImage(value: unknown): VeoImage | string {
+    const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(value));
+    if (!match) return "Photos must be JPEG or PNG images.";
+    if ((match[2].length * 3) / 4 > MAX_IMAGE_BYTES) return "A photo is too large (10 MB max).";
+    return { mimeType: match[1] as VeoImage["mimeType"], data: match[2] };
   }
+
+  let startFrame: VeoImage | undefined;
+  const startValue = body.startFrame || body.image;
+  if (startValue) {
+    const parsed = parseImage(startValue);
+    if (typeof parsed === "string") return NextResponse.json({ error: parsed }, { status: 400 });
+    startFrame = parsed;
+  }
+
+  const references: VeoImage[] = [];
+  if (body.references !== undefined) {
+    if (!Array.isArray(body.references)) {
+      return NextResponse.json({ error: "references must be a list of photos." }, { status: 400 });
+    }
+    if (body.references.length > MAX_REFERENCES) {
+      return NextResponse.json({ error: `Up to ${MAX_REFERENCES} reference photos.` }, { status: 400 });
+    }
+    for (const value of body.references) {
+      const parsed = parseImage(value);
+      if (typeof parsed === "string") return NextResponse.json({ error: parsed }, { status: 400 });
+      references.push(parsed);
+    }
+  }
+  const enhance = body.enhance !== false;
 
   // One generation at a time on this server (each one costs money and takes minutes)
   const running = await prisma.job.findMany({
@@ -80,7 +100,9 @@ export async function POST(req: NextRequest) {
       aspectRatio,
       durationSeconds,
       resolution,
-      image,
+      startFrame,
+      references,
+      enhance,
     });
     return NextResponse.json({ project, job }, { status: 202 });
   } catch (error: any) {

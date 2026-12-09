@@ -50,6 +50,7 @@ interface MediaProject {
 type View = "all" | "images" | "videos" | "characters" | "scenes" | "uploads" | "library" | "tools" | "trash";
 
 const DURATIONS = [4, 6, 8, 10, 15];
+const MAX_REFERENCES = 6; // the video model accepts up to 6 reference photos
 const MAX_PHOTO_EDGE = 1920; // px; larger photos are scaled down before upload
 
 /** Read any photo the browser can open and re-encode it as a JPEG data URL, scaled down if large. */
@@ -85,8 +86,13 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9">("9:16");
   const [duration, setDuration] = useState(8);
   const [hd, setHd] = useState(false);
-  const [photo, setPhoto] = useState<string | null>(null);
+  // Like Google Flow: "Frames" = the photo the video starts on, "Ingredients" = reference photos
+  const [startFrame, setStartFrame] = useState<string | null>(null);
+  const [references, setReferences] = useState<string[]>([]);
+  const [photoMode, setPhotoMode] = useState<"ingredients" | "frames">("ingredients");
+  const [enhance, setEnhance] = useState(true);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const pickTargetRef = useRef<"ingredients" | "frames">("ingredients");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -168,17 +174,35 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
     setBusy(false);
   }
 
+  /** Open the photo picker for a start frame or for reference photos. */
+  function openPicker(target: "ingredients" | "frames" = photoMode) {
+    if (target === "ingredients" && references.length >= MAX_REFERENCES) {
+      setError(`Up to ${MAX_REFERENCES} reference photos. Remove one to add another.`);
+      return;
+    }
+    pickTargetRef.current = target;
+    if (photoInputRef.current) photoInputRef.current.multiple = target === "ingredients";
+    photoInputRef.current?.click();
+  }
+
   async function pickPhoto(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = ""; // let the same file be picked again later
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
+    if (!files.length) return;
+    if (files.some((f) => !f.type.startsWith("image/"))) {
       setError("Please choose a photo (JPEG, PNG or WebP).");
       return;
     }
     setError(null);
     try {
-      setPhoto(await photoToJpeg(file));
+      if (pickTargetRef.current === "frames") {
+        setStartFrame(await photoToJpeg(files[0]));
+      } else {
+        const room = MAX_REFERENCES - references.length;
+        const added = await Promise.all(files.slice(0, room).map(photoToJpeg));
+        setReferences((prev) => [...prev, ...added].slice(0, MAX_REFERENCES));
+        if (files.length > room) setError(`Only ${MAX_REFERENCES} reference photos can be used; extra ones were skipped.`);
+      }
     } catch (err: any) {
       setError(err.message || "This photo could not be opened.");
     }
@@ -200,7 +224,9 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
           aspectRatio,
           durationSeconds: duration,
           resolution: hd ? "1080p" : "720p",
-          image: photo || undefined,
+          startFrame: startFrame || undefined,
+          references: references.length ? references : undefined,
+          enhance,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -240,7 +266,8 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
 
   if (!open) return null;
 
-  const expanded = Boolean(photo) || prompt.length > 80 || prompt.includes("\n");
+  const hasPhotos = Boolean(startFrame) || references.length > 0;
+  const expanded = hasPhotos || prompt.length > 80 || prompt.includes("\n");
   const canGenerate = !busy && enabled !== false && prompt.trim().length >= 5;
   const durationIndex = Math.max(0, DURATIONS.indexOf(duration));
   const generatingProject = jobRef.current?.projectId;
@@ -299,7 +326,7 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
       <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_30%_20%,rgba(255,104,69,0.18),transparent_60%)]" />
       <Loader2 className="relative mb-3 h-8 w-8 animate-spin text-coral-400" />
       <p className="relative text-sm font-semibold text-paper">
-        {progress >= 95 ? "Preparing the editor..." : "Generating…"}
+        {progress >= 95 ? "Preparing the editor..." : progress < 5 && enhance ? "Planning the shots…" : "Generating…"}
       </p>
       <p className="relative mt-1 text-xs text-paper/70">This usually takes 1–4 minutes</p>
       <div className="relative mt-4 h-1.5 w-2/3 overflow-hidden rounded-full bg-ink-600">
@@ -343,6 +370,26 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
     </button>
   );
 
+  const photoCard = (src: string, label: string, remove: () => void) => (
+    <div key={label} className="group relative aspect-square overflow-hidden rounded-2xl border border-ink-600 shadow-card">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={label} className="h-full w-full object-cover" />
+      <PersonStanding className="absolute left-3 top-3 h-6 w-6 text-cream drop-shadow" />
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-10">
+        <p className="text-xl font-medium text-cream">{label}</p>
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={remove}
+        title="Remove photo"
+        className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-cream/90 text-paper opacity-0 transition-opacity hover:text-red-600 group-hover:opacity-100"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+
   const renderMain = () => {
     if (view === "characters" || view === "uploads") {
       return (
@@ -350,7 +397,7 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
           <button
             type="button"
             disabled={busy}
-            onClick={() => photoInputRef.current?.click()}
+            onClick={() => openPicker(view === "characters" ? "ingredients" : photoMode)}
             className="flex aspect-square flex-col items-center justify-center gap-6 rounded-2xl border border-dashed border-ink-500 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 disabled:opacity-50"
           >
             <Plus className="h-10 w-10" strokeWidth={1.5} />
@@ -360,31 +407,16 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
             <button
               type="button"
               disabled={busy}
-              onClick={() => photoInputRef.current?.click()}
+              onClick={() => openPicker("ingredients")}
               className="flex aspect-square flex-col items-center justify-center gap-6 rounded-2xl border border-dashed border-ink-500 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 disabled:opacity-50"
             >
               <UserRound className="h-10 w-10 fill-current" strokeWidth={1.2} />
               <span className="text-base font-medium">Create my avatar</span>
             </button>
           )}
-          {photo && (
-            <div className="group relative aspect-square overflow-hidden rounded-2xl border border-ink-600 shadow-card">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo} alt="Selected photo" className="h-full w-full object-cover" />
-              <PersonStanding className="absolute left-3 top-3 h-6 w-6 text-cream drop-shadow" />
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-10">
-                <p className="text-xl font-medium text-cream">Reference</p>
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setPhoto(null)}
-                title="Remove photo"
-                className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-cream/90 text-paper opacity-0 transition-opacity hover:text-red-600 group-hover:opacity-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+          {view === "uploads" && startFrame && photoCard(startFrame, "Start frame", () => setStartFrame(null))}
+          {references.map((src, i) =>
+            photoCard(src, `Reference ${i + 1}`, () => setReferences((prev) => prev.filter((_, j) => j !== i)))
           )}
         </div>
       );
@@ -577,13 +609,19 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => photoInputRef.current?.click()}
-                    title="Use a photo as the first frame"
-                    className={seg(!!photo)}
+                    onClick={() => setPhotoMode("frames")}
+                    title="The + button adds the photo the video starts on"
+                    className={seg(photoMode === "frames")}
                   >
                     <Frame className="h-4 w-4" /> Frames
                   </button>
-                  <button type="button" className={seg(!photo)} onClick={() => setPhoto(null)} disabled={busy} title="Text only">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPhotoMode("ingredients")}
+                    title="The + button adds reference photos: characters, products, screenshots"
+                    className={seg(photoMode === "ingredients")}
+                  >
                     <Puzzle className="h-4 w-4" /> Ingredients
                   </button>
                 </div>
@@ -673,28 +711,60 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
                   />
                 </div>
 
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEnhance((v) => !v)}
+                  className="mt-2 flex w-full items-center gap-3 rounded-2xl border border-ink-600 bg-ink-700 px-3.5 py-2.5 text-left"
+                >
+                  <Wand2 className="h-4 w-4 shrink-0 text-coral-500" />
+                  <span className="flex-1">
+                    <span className="block text-sm font-medium">Enhance prompt</span>
+                    <span className="block text-xs text-paper/60">Turns a long brief into a clean shot plan first</span>
+                  </span>
+                  <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${enhance ? "bg-coral-400" : "bg-ink-500"}`}>
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-cream shadow transition-all ${enhance ? "left-[18px]" : "left-0.5"}`} />
+                  </span>
+                </button>
+
                 <p className="px-2 pb-1 pt-3 text-center text-sm text-paper/75">
                   Generates <span className="underline underline-offset-2">1 clip with sound</span>, then opens it in the editor
                 </p>
               </div>
             )}
 
-            {/* Photo reference */}
-            {photo && (
-              <div className="px-5 pt-4">
-                <div className="group relative inline-block">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={photo} alt="Selected photo" className="h-16 w-16 rounded-xl border border-ink-600 object-cover" />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setPhoto(null)}
-                    title="Remove photo"
-                    className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-cream opacity-0 ring-1 ring-ink-600 transition-opacity group-hover:opacity-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+            {/* Attached photos: start frame + reference photos */}
+            {hasPhotos && (
+              <div className="flex flex-wrap gap-3 px-5 pt-4">
+                {[
+                  ...(startFrame ? [{ src: startFrame, label: "Start", remove: () => setStartFrame(null) }] : []),
+                  ...references.map((src, i) => ({
+                    src,
+                    label: `Ref ${i + 1}`,
+                    remove: () => setReferences((prev) => prev.filter((_, j) => j !== i)),
+                  })),
+                ].map((item) => (
+                  <div key={item.label} className="group relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={item.src} alt={item.label} className="h-16 w-16 rounded-xl border border-ink-600 object-cover" />
+                    <span
+                      className={`absolute bottom-1 left-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                        item.label === "Start" ? "bg-paper text-cream" : "bg-coral-400 text-cream"
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={item.remove}
+                      title="Remove photo"
+                      className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-cream opacity-0 ring-1 ring-ink-600 transition-opacity group-hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -702,8 +772,8 @@ export default function GenerateVideoModal({ open, onClose }: Props) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => photoInputRef.current?.click()}
-                title="Add a photo to animate"
+                onClick={() => openPicker()}
+                title={photoMode === "frames" ? "Add the start frame" : "Add reference photos (characters, screenshots)"}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-ink-600 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 disabled:opacity-40"
               >
                 <Plus className="h-5 w-5" />
