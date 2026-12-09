@@ -28,6 +28,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -43,7 +44,9 @@ VLLM_ENV_FILE = os.environ.get("VLLM_ENV_FILE", "/secrets/vllm.env")
 QUANTIZATION = os.environ.get("LTX_QUANTIZATION", "fp8-cast")  # "" = none
 OFFLOAD = os.environ.get("LTX_OFFLOAD", "none")
 FPS = 24
-CHUNK_OVER_FRAMES = 257  # longer clips are made in overlapping windows (--chunked)
+CHUNK_OVER_FRAMES = 481  # up to 20 s is one pass; longer clips use overlapping windows
+CHUNK_FRAMES = 241  # 10 s windows (the default 4 s windows give visible seams and weak audio)
+CHUNK_CARRY = 25
 MAX_JOB_SECONDS = int(os.environ.get("MAX_JOB_SECONDS", "2400"))
 KEEP_FILES_SECONDS = 3600
 MAX_QUEUE = 5
@@ -205,7 +208,7 @@ def build_cmd(job: Job, offload: str) -> list[str]:
         "--video-vae-path", str(MODELS / "vae/ltx-2.5-video-vae-bf16.safetensors"),
         "--audio-vae-path", str(MODELS / "vae/ltx-2.5-audio-vae-bf16.safetensors"),
         "--spatial-upsampler-path", str(MODELS / "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"),
-        "--prompt", spec.prompt,
+        "--prompt", final_prompt(spec),
         "--output-path", str(job.video),
         "--seed", str(spec.seed if spec.seed is not None else secrets.randbelow(2**31)),
         "--num-frames", str(frames),
@@ -217,23 +220,290 @@ def build_cmd(job: Job, offload: str) -> list[str]:
     if QUANTIZATION:
         cmd += ["--quantization", QUANTIZATION]
     if frames > CHUNK_OVER_FRAMES:
-        cmd += ["--chunked"]
-    # Images: start = first frame; end = keyframe on the last frame; a reference (no direct
-    # equivalent in LTX) guides the opening frame loosely when there is no start image.
+        cmd += ["--chunk-pixel-frames", str(CHUNK_FRAMES), "--chunk-carry-frames", str(CHUNK_CARRY)]
+    # Images: start = first frame; end = keyframe on the last frame; references guide the
+    # video loosely (the first one at the opening frame when there is no start image, the
+    # rest as soft keyframes spread through the clip). Screenshots are not given to the model
+    # at all: it cannot reproduce UI text, so they are composited on top afterwards.
     has_start = any(i.role == "start" for i in spec.images)
-    used_ref = False
+    refs = [n for n, i in enumerate(spec.images) if i.role == "ref"]
     for n, img in enumerate(spec.images):
-        ext = "png" if "png" in img.mimeType else "jpg"
-        path = job.dir / f"img{n}.{ext}"
+        path = image_path(job, n, img)
         path.write_bytes(base64.b64decode(img.data))
         if img.role == "start":
             cmd += ["--image", str(path), "0", "1.0"]
         elif img.role == "end":
             cmd += ["--image", str(path), str(frames - 1), "1.0", "guide"]
-        elif img.role == "ref" and not has_start and not used_ref:
-            cmd += ["--image", str(path), "0", "0.6", "guide"]
-            used_ref = True
+        elif img.role == "ref":
+            k = refs.index(n)
+            if not has_start and k == 0:
+                cmd += ["--image", str(path), "0", "0.6", "guide"]
+            else:
+                slots = len(refs) - (0 if has_start else 1)
+                pos = k + (1 if has_start else 0)
+                frame = int((frames - 1) * pos / (slots + 1))
+                cmd += ["--image", str(path), str(max(1, frame)), "0.45", "guide"]
     return cmd
+
+
+def image_path(job: Job, n: int, img: ImageIn) -> Path:
+    return job.dir / f"img{n}.{'png' if 'png' in img.mimeType else 'jpg'}"
+
+
+VOICE_HINT = (
+    " Audio: any speech is a real human voice recorded on a good microphone in a quiet room - "
+    "natural, relaxed conversational delivery with real breaths, small pauses, varied pitch and "
+    "emotion, clear diction; not robotic, not synthetic, not monotone, no echo, no hiss."
+)
+# Screenshots without a green screen in the prompt are shown on a wall display on the left
+# (see postprocess), so keep the people out of that area.
+PANEL_HINT = (
+    " Composition: the presenter stays in the right third of the frame for the whole shot, facing "
+    "the camera and now and then turning to gesture toward a large plain wall display that fills "
+    "the left half of the frame; nothing stands in front of that display."
+)
+PROMPT_LIMIT = 4000
+
+
+def has_green_screen(prompt: str) -> bool:
+    return bool(re.search(r"chroma|green ?screen|green-screen|solid (?:pure |bright )*green", prompt, re.I))
+
+
+def tidy_prompt(prompt: str) -> str:
+    """Drop repeated paragraphs (pasted master blocks are often in twice) and extra blank lines."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for para in re.split(r"\n\s*\n", prompt.strip()):
+        key = re.sub(r"\W+", " ", para.lower()).strip()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(para.strip())
+    return "\n\n".join(out)
+
+
+def final_prompt(spec: JobIn) -> str:
+    prompt = tidy_prompt(spec.prompt)
+    if any(i.role == "screen" for i in spec.images) and not has_green_screen(prompt):
+        if len(prompt) + len(PANEL_HINT) <= PROMPT_LIMIT:
+            prompt += PANEL_HINT
+    if len(prompt) + len(VOICE_HINT) <= PROMPT_LIMIT:
+        prompt += VOICE_HINT
+    return prompt
+
+
+# ---------------------------------------------------------------- post-processing
+# Screenshots are put into the finished video here, because the model cannot draw real UI.
+#  - "green" mode: the prompt asked for chroma-green device screens. Every frame's green area
+#    is found and the screenshot is keyed into it (follows the camera, hands in front stay).
+#  - "panel" mode: no green found. The screenshots appear on a sharp wall display on the left,
+#    one after another, while the presenter stays visible on the right.
+def _probe(path: Path) -> tuple[int, int, float]:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
+         "-of", "default=nw=1", str(path)], capture_output=True, text=True, timeout=60).stdout
+    vals = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+    return int(vals["width"]), int(vals["height"]), float(vals.get("duration", 0) or 0)
+
+
+def _read_frames(path: Path, w: int, h: int, vf: str | None = None):
+    cmd = ["ffmpeg", "-v", "error", "-i", str(path), *(["-vf", vf] if vf else []),
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    size = w * h * 3
+    try:
+        while True:
+            buf = p.stdout.read(size)  # type: ignore[union-attr]
+            if len(buf) < size:
+                break
+            yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+    finally:
+        p.stdout.close()  # type: ignore[union-attr]
+        p.wait()
+
+
+def _green(frame: np.ndarray) -> np.ndarray:
+    f = frame.astype(np.int16)
+    r, g, b = f[..., 0], f[..., 1], f[..., 2]
+    return (g > 100) & (g - r > 40) & (g - b > 40)
+
+
+def _green_box(frame: np.ndarray, min_frac: float = 0.012):
+    """Bounding box (x0, y0, x1, y1) of the largest solid green region, or None."""
+    from scipy import ndimage
+
+    small = _green(frame[::4, ::4])
+    if small.mean() < min_frac:
+        return None
+    small = ndimage.binary_opening(small, iterations=1)
+    labels, n = ndimage.label(small)
+    if n == 0:
+        return None
+    sizes = ndimage.sum(small, labels, range(1, n + 1))
+    k = int(np.argmax(sizes))
+    if sizes[k] < min_frac * small.size:
+        return None
+    sl = ndimage.find_objects(labels)[k]
+    y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+    if sizes[k] < 0.45 * (y1 - y0) * (x1 - x0):  # not screen-like (e.g. scattered foliage)
+        return None
+    h, w = frame.shape[:2]
+    return max(0, x0 * 4 - 4), max(0, y0 * 4 - 4), min(w, x1 * 4 + 4), min(h, y1 * 4 + 4)
+
+
+def _fit(img, bw: int, bh: int) -> np.ndarray:
+    """Screenshot scaled to fit bw x bh without cropping, on its own edge colour."""
+    from PIL import Image
+
+    bw, bh = max(2, bw), max(2, bh)
+    bg = img.getpixel((2, 2))
+    scale = min(bw / img.width, bh / img.height)
+    sw, sh = max(1, round(img.width * scale)), max(1, round(img.height * scale))
+    canvas = Image.new("RGB", (bw, bh), bg)
+    canvas.paste(img.resize((sw, sh), Image.LANCZOS), ((bw - sw) // 2, (bh - sh) // 2))
+    return np.asarray(canvas)
+
+
+def _panel_layers(shots: list, w: int, h: int):
+    """Full-frame RGBA layers: soft shadow + dark bezel + screenshot, one per screenshot."""
+    from PIL import Image, ImageDraw, ImageFilter
+
+    if w >= h:  # wall display on the left
+        bx, by, bw, bh = int(w * 0.035), int(h * 0.12), int(w * 0.57), int(h * 0.70)
+    else:  # vertical video: display across the top
+        bx, by, bw, bh = int(w * 0.05), int(h * 0.07), int(w * 0.90), int(h * 0.40)
+    bez = max(6, w // 160)
+    sx, sy, sw, sh = bx + bez, by + bez, bw - 2 * bez, bh - 2 * bez
+    shadow = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(shadow).rectangle([bx + bez, by + 2 * bez, bx + bw + bez, by + bh + 2 * bez], fill=110)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(bez * 2))
+    layers = []
+    for img in shots:
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        layer.putalpha(shadow)
+        ImageDraw.Draw(layer).rounded_rectangle([bx, by, bx + bw, by + bh], radius=bez, fill=(24, 24, 27, 255))
+        layer.paste(Image.fromarray(_fit(img, sw, sh)), (sx, sy))
+        a = np.asarray(layer).astype(np.float32)
+        layers.append((a[..., :3], a[..., 3:] / 255.0))
+    pad = bez * 6
+    rect = (max(0, bx - pad), max(0, by - pad), min(w, bx + bw + pad), min(h, by + bh + pad))
+    return layers, rect
+
+
+def _composite(job: Job, shots: list, w: int, h: int, total: float, writer) -> str:
+    """Stream composited frames to `writer`; returns the mode used."""
+    from scipy import ndimage
+
+    n = len(shots)
+    # Decide the mode on a quick low-res pass (2 frames a second).
+    sw, sh = 320, (320 * h // w) // 2 * 2
+    samples = [_green_box(f, 0.012) is not None for f in _read_frames(job.video, sw, sh, f"fps=2,scale={sw}:{sh}")]
+    mode = "green" if samples and sum(samples) >= max(1, 0.15 * len(samples)) else "panel"
+
+    if mode == "panel":
+        layers, (x0, y0, x1, y1) = _panel_layers(shots, w, h)
+        start, fade, xf = min(0.5, total * 0.05), 0.45, 0.35
+        span = (total - start) / n
+        for i, frame in enumerate(_read_frames(job.video, w, h)):
+            t = i / FPS
+            a = min(1.0, max(0.0, (t - start) / fade))
+            if a <= 0:
+                writer.write(frame.tobytes())
+                continue
+            k = min(n - 1, int((t - start) / span))
+            out = frame.copy()
+            region = out[y0:y1, x0:x1].astype(np.float32)
+            rgb, al = layers[k][0][y0:y1, x0:x1], layers[k][1][y0:y1, x0:x1] * a
+            region = region * (1 - al) + rgb * al
+            into = (t - start) - k * span  # cross-fade from the previous screenshot
+            if k > 0 and into < xf:
+                c = 1 - into / xf
+                rgb, al = layers[k - 1][0][y0:y1, x0:x1], layers[k - 1][1][y0:y1, x0:x1] * a * c
+                region = region * (1 - al) + rgb * al
+            out[y0:y1, x0:x1] = np.clip(region, 0, 255).astype(np.uint8)
+            writer.write(out.tobytes())
+        return mode
+
+    # green mode: key the current screenshot into the green area of every frame
+    green_times = [i / 2 for i, s in enumerate(samples) if s]
+    g0, g1 = green_times[0], green_times[-1] + 0.5
+    prev = None
+    for i, frame in enumerate(_read_frames(job.video, w, h)):
+        t = i / FPS
+        box = _green_box(frame, 0.004)
+        if box is None:
+            prev = None
+            writer.write(frame.tobytes())
+            continue
+        if prev is not None:  # steady the box a little between frames
+            box = tuple(int(0.5 * a + 0.5 * b) for a, b in zip(box, prev))
+        prev = box
+        bx0, by0, bx1, by1 = box
+        k = min(n - 1, max(0, int(n * (t - g0) / max(0.5, g1 - g0))))
+        out = frame.copy()
+        sub = out[by0:by1, bx0:bx1]
+        mask = ndimage.binary_dilation(_green(sub), iterations=2)
+        shot = _fit(shots[k], bx1 - bx0, by1 - by0)
+        sub[mask] = shot[mask]
+        # remove green spill on the edges around the screen
+        s16 = sub.astype(np.int16)
+        cap = np.maximum(s16[..., 0], s16[..., 2]) + 20
+        spill = (~mask) & (s16[..., 1] > cap)
+        sub[..., 1][spill] = np.minimum(cap[spill], 255).astype(np.uint8)
+        writer.write(out.tobytes())
+    return mode
+
+
+def postprocess(job: Job) -> None:
+    """Put the real screenshots into the video and clean up the audio. Never fatal:
+    if anything fails, the plain generated video is kept."""
+    from PIL import Image
+
+    spec = job.spec
+    shots = []
+    for n, img in enumerate(spec.images):
+        if img.role == "screen":
+            try:
+                shots.append(Image.open(image_path(job, n, img)).convert("RGB"))
+            except Exception as e:  # noqa: BLE001
+                log.warning("job %s: bad screenshot %d: %s", job.id, n, e)
+    audio = ("highpass=f=70,afftdn=nf=-28,acompressor=threshold=-20dB:ratio=2.5:attack=8:release=120,"
+             "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000")
+    out = job.dir / "post.mp4"
+    errlog = job.dir / "post.log"
+    try:
+        if not shots:
+            cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(job.video), "-map", "0:v", "-map", "0:a",
+                   "-af", audio, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            ok, mode = r.returncode == 0, "audio only"
+            if not ok:
+                errlog.write_text(r.stderr[-3000:])
+        else:
+            w, h, dur = _probe(job.video)
+            total = dur or frames_for(spec.durationSeconds) / FPS
+            with open(errlog, "w") as ef:
+                enc = subprocess.Popen(
+                    ["ffmpeg", "-y", "-loglevel", "error",
+                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+                     "-i", str(job.video), "-map", "0:v", "-map", "1:a", "-af", audio,
+                     "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
+                     "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out)],
+                    stdin=subprocess.PIPE, stderr=ef)
+                try:
+                    mode = _composite(job, shots, w, h, total, enc.stdin)
+                finally:
+                    enc.stdin.close()  # type: ignore[union-attr]
+                    ok = enc.wait(timeout=600) == 0
+        if ok and out.exists() and out.stat().st_size > 10_000:
+            out.replace(job.video)
+            log.info("job %s: post-processed (%s, %d screenshot(s))", job.id, mode, len(shots))
+        else:
+            log.error("job %s: post-process failed: %s", job.id,
+                      errlog.read_text()[-1500:] if errlog.exists() else "")
+    except Exception as e:  # noqa: BLE001
+        log.exception("job %s: post-process error: %s", job.id, e)
+    finally:
+        out.unlink(missing_ok=True)
 
 
 def run_ltx(job: Job, cmd: list[str], expected: float) -> tuple[int, str]:
@@ -298,6 +568,8 @@ def run_job(job: Job) -> None:
         took = time.time() - started
         sec_per_frame["value"] = 0.5 * sec_per_frame["value"] + 0.5 * (took - 60) / frames * (1280 * 704) / (w * h)
         log.info("job %s done in %.0fs (%.1f MB)", job.id, took, job.video.stat().st_size / 1e6)
+        job.progress = 97
+        postprocess(job)
         job.status, job.progress = "done", 100
     except Cancelled:
         job.status = "cancelled"
@@ -377,7 +649,7 @@ def create_job(spec: JobIn):
     if len(spec.images) > 6:
         raise HTTPException(400, "Too many images")
     for img in spec.images:
-        if img.role not in ("start", "end", "ref"):
+        if img.role not in ("start", "end", "ref", "screen"):
             raise HTTPException(400, "Bad image role")
     with cv:
         if len(queue) >= MAX_QUEUE:

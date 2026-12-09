@@ -37,24 +37,34 @@ interface Clip {
 const DURATIONS = [4, 6, 8, 10, 15, 30]; // 30 s is made in parts, joined on the server
 const MAX_IMAGES = 6;
 
-/** What an attached image is for: the first frame, the last frame, or a reference to copy (logo, product, person). */
-type ImageRole = "start" | "ref" | "end";
+/** What an attached image is for: the first frame, the last frame, a reference to copy (logo, product,
+ * person), or a screenshot that is shown in the video exactly as it is (an app or website screen). */
+type ImageRole = "start" | "ref" | "screen" | "end";
 interface AttachedImage {
   src: string;
   role: ImageRole;
 }
-const ROLE_LABEL: Record<ImageRole, string> = { start: "Start", ref: "Ref", end: "End" };
+const ROLE_LABEL: Record<ImageRole, string> = { start: "Start", ref: "Ref", screen: "Screen", end: "End" };
 const ROLE_TITLE: Record<ImageRole, string> = {
   start: "First frame: the video starts from this image. Click to change.",
   ref: "Reference: a logo, product or person the video should show exactly like this. Click to change.",
+  screen: "Screenshot: shown in the video exactly as it is, sharp and readable (app or website screens). Click to change.",
   end: "Last frame: the video ends on this image. Click to change.",
 };
-const NEXT_ROLE: Record<ImageRole, ImageRole> = { start: "ref", ref: "end", end: "start" };
+const NEXT_ROLE: Record<ImageRole, ImageRole> = { start: "ref", ref: "screen", screen: "end", end: "start" };
 
-/** Adds images: the first becomes the start frame if there is none yet, the rest references. */
-function appendImages(list: AttachedImage[], srcs: string[]) {
+interface NewImage {
+  src: string;
+  /** Looks like an app or website screenshot: it is then shown as it is rather than animated. */
+  screen?: boolean;
+}
+
+/** Adds images: screenshots become "screen"; of the others, the first becomes the start frame if
+ * there is none yet, the rest references. */
+function appendImages(list: AttachedImage[], items: NewImage[]) {
   let hasStart = list.some((img) => img.role === "start");
-  const added = srcs.map((src) => {
+  const added = items.map(({ src, screen }) => {
+    if (screen) return { src, role: "screen" as const };
     const role: ImageRole = hasStart ? "ref" : "start";
     hasStart = true;
     return { src, role };
@@ -65,9 +75,39 @@ function appendImages(list: AttachedImage[], srcs: string[]) {
 /** Moves image i to its next role; only one start and one end, so a previous holder becomes a reference. */
 function cycleRole(list: AttachedImage[], i: number) {
   const role = NEXT_ROLE[list[i].role];
+  const single = role === "start" || role === "end";
   return list.map((img, j) =>
-    j === i ? { ...img, role } : role !== "ref" && img.role === role ? { ...img, role: "ref" as const } : img
+    j === i ? { ...img, role } : single && img.role === role ? { ...img, role: "ref" as const } : img
   );
+}
+
+/**
+ * Guesses whether an image is a screenshot of an app or website: by its file name, or by how much
+ * of it is flat colour (UI screens are mostly flat panels and text; photos and renders are not).
+ */
+function looksLikeScreenshot(source: CanvasImageSource, width: number, height: number, name = ""): boolean {
+  if (/screen ?shot|screenshot|screen[_-]?capture|snip|capture/i.test(name)) return true;
+  const scale = Math.min(1, 480 / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+  ctx.drawImage(source, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let flat = 0;
+  let total = 0;
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 1; x < w; x++) {
+      const a = (y * w + x) * 4;
+      const b = a - 4;
+      total++;
+      if (Math.abs(d[a] - d[b]) + Math.abs(d[a + 1] - d[b + 1]) + Math.abs(d[a + 2] - d[b + 2]) <= 3) flat++;
+    }
+  }
+  return total > 0 && flat / total > 0.72;
 }
 const MAX_PHOTO_EDGE = 1920; // px; larger photos are scaled down before upload
 
@@ -86,7 +126,7 @@ function toJpeg(source: CanvasImageSource, width: number, height: number): strin
 }
 
 /** Read any photo the browser can open and re-encode it as a JPEG data URL. */
-async function photoToJpeg(file: File): Promise<string> {
+async function photoToJpeg(file: File): Promise<NewImage> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -95,7 +135,10 @@ async function photoToJpeg(file: File): Promise<string> {
       el.onerror = () => reject(new Error("An image could not be opened. Try a JPEG or PNG."));
       el.src = url;
     });
-    return toJpeg(img, img.naturalWidth, img.naturalHeight);
+    return {
+      src: toJpeg(img, img.naturalWidth, img.naturalHeight),
+      screen: looksLikeScreenshot(img, img.naturalWidth, img.naturalHeight, file.name),
+    };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -103,7 +146,7 @@ async function photoToJpeg(file: File): Promise<string> {
 
 function imageHint(images: AttachedImage[]) {
   if (images.length === 0) return `Paste (Ctrl+V), drop or attach up to ${MAX_IMAGES} images.`;
-  return "Click the label under an image: Start = first frame, Ref = logo, product or person to copy exactly, End = last frame.";
+  return "Click the label under an image: Start = first frame, Ref = logo, product or person to copy, Screen = app/website screenshot shown exactly as it is, End = last frame.";
 }
 
 /**
@@ -299,7 +342,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
       return;
     }
     setError(null);
-    setImages((list) => appendImages(list, [dataUrl]));
+    setImages((list) => appendImages(list, [{ src: dataUrl }]));
     promptRef.current?.focus();
   }
 
@@ -378,7 +421,9 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                         className={`w-16 rounded-md border px-1 py-0.5 text-[10px] font-semibold transition-colors ${
                           img.role === "ref"
                             ? "border-sky-500/50 bg-sky-500/15 text-sky-500"
-                            : "border-coral-500/50 bg-coral-500/15 text-coral-500"
+                            : img.role === "screen"
+                              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-500"
+                              : "border-coral-500/50 bg-coral-500/15 text-coral-500"
                         }`}
                       >
                         {ROLE_LABEL[img.role]}

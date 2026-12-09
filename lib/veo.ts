@@ -41,13 +41,13 @@ export interface VeoOptions {
   resolution: (typeof VEO_RESOLUTIONS)[number];
   /**
    * Optional photos (base64, no data: prefix), sent in order before the prompt. Each has a role:
-   * "start" (first frame), "end" (last frame) or "ref" (a logo, product, person or style to copy
-   * exactly). The model allows 10 s at most per call with two or more images.
+   * "start" (first frame), "end" (last frame), "ref" (a logo, product, person or style to copy
+   * exactly) or "screen" (an app or website screenshot to show exactly as it is). The model allows 10 s at most per call with two or more images.
    */
   images?: VeoImage[];
 }
 
-export const IMAGE_ROLES = ["start", "end", "ref"] as const;
+export const IMAGE_ROLES = ["start", "end", "ref", "screen"] as const;
 export type ImageRole = (typeof IMAGE_ROLES)[number];
 export interface VeoImage {
   data: string;
@@ -73,6 +73,7 @@ function buildInput(images: { data: string; mimeType: string; role: ImageRole | 
     start: "is the first frame of the video. Start exactly from it.",
     end: "is the last frame of the video. End exactly on it.",
     ref: "is a reference image, not a frame of the video. Wherever this logo, product, person or style appears in the video, reproduce it exactly as in the image, with the same text, spelling, shape and colours.",
+    screen: "is a screenshot of an app or website. Show it on a phone, laptop or monitor screen in the video exactly as it is, with the same text, layout and colours.",
   };
   const notes = images.map((img, i) => `Image ${i + 1} ${roleText[img.role]}`).join("\n");
   return [
@@ -143,7 +144,7 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
   // and the parts are joined at the end. References go to every part so they stay correct.
   const images = options.images || [];
   const { parts, partSeconds } = planParts(options.durationSeconds, images);
-  const refs = images.filter((img) => img.role === "ref");
+  const refs = images.filter((img) => img.role === "ref" || img.role === "screen");
   const start = images.find((img) => img.role === "start");
   const end = images.find((img) => img.role === "end");
   const workDir = await fs.mkdtemp(path.join(process.env.TEMP_DIR || os.tmpdir(), "aivideo-"));

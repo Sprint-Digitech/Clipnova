@@ -21,7 +21,7 @@ export async function GET() {
  * Generate a video from a text prompt with Gemini Omni.
  * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15|30 (30 = two 15 s parts),
  *         resolution?: "720p"|"1080p", images?: ["data:image/jpeg;base64,...", ...] (max 6),
- *         imageRoles?: ("start"|"end"|"ref")[] (one per image) }
+ *         imageRoles?: ("start"|"end"|"ref"|"screen")[] (one per image) }
  * Creates a project and a VIDEO_GENERATION job; poll /api/jobs/<job.id> until COMPLETED.
  */
 export async function POST(req: NextRequest) {
