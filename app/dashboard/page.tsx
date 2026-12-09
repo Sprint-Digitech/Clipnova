@@ -447,7 +447,11 @@ export default function DashboardPage() {
         )}
       </main>
 
-      <GenerateVideoModal open={isGenerateOpen} onClose={() => setIsGenerateOpen(false)} />
+      <GenerateVideoModal
+        open={isGenerateOpen}
+        onClose={() => setIsGenerateOpen(false)}
+        onGenerated={fetchSessionAndProjects}
+      />
 
       {/* New Project Modal */}
       {isModalOpen && (

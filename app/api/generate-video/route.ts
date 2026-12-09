@@ -2,32 +2,42 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import JobService from "@/lib/queue";
-import { startVeoGeneration, veoConfigured, VEO_DURATIONS, VeoOptions } from "@/lib/veo";
+import { startVeoGeneration, veoConfigured, VEO_DURATIONS, VeoOptions, IMAGE_ROLES, ImageRole } from "@/lib/veo";
+import { gpuVideoConfigured } from "@/lib/gpuVideo";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGES = 6;
 
 /** Is AI video generation available on this server? */
 export async function GET() {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  return NextResponse.json({ enabled: veoConfigured() });
+  const gpu = gpuVideoConfigured();
+  const gemini = veoConfigured();
+  return NextResponse.json({ enabled: gpu || gemini, gpu, gemini });
 }
 
 /**
  * Generate a video from a text prompt with Gemini Omni.
- * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15,
- *         resolution?: "720p"|"1080p", image?: "data:image/jpeg;base64,..." }
+ * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15|30 (30 = two 15 s parts),
+ *         resolution?: "720p"|"1080p", images?: ["data:image/jpeg;base64,...", ...] (max 6),
+ *         imageRoles?: ("start"|"end"|"ref")[] (one per image) }
  * Creates a project and a VIDEO_GENERATION job; poll /api/jobs/<job.id> until COMPLETED.
  */
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  if (!veoConfigured()) {
-    return NextResponse.json({ error: "AI video generation is not set up on this server yet." }, { status: 503 });
-  }
-
   const body = await req.json().catch(() => ({}));
+  // "gpu" = free (LTX-2.5 on our own GPU), "gemini" = paid API. Default: gpu when it is running.
+  const provider: "gpu" | "gemini" =
+    body.provider === "gemini" || body.provider === "gpu" ? body.provider : gpuVideoConfigured() ? "gpu" : "gemini";
+  if (provider === "gpu" ? !gpuVideoConfigured() : !veoConfigured()) {
+    return NextResponse.json(
+      { error: provider === "gpu" ? "The free GPU video server is not running right now." : "Gemini video generation is not set up on this server." },
+      { status: 503 }
+    );
+  }
   const prompt = String(body.prompt || "").trim();
   if (prompt.length < 5) {
     return NextResponse.json({ error: "Describe the video you want (at least a few words)." }, { status: 400 });
@@ -43,17 +53,41 @@ export async function POST(req: NextRequest) {
   const resolution = body.resolution === "1080p" ? "1080p" : "720p";
   const negativePrompt = String(body.negativePrompt || "").trim().slice(0, 1000) || undefined;
 
-  // Optional photo, sent as a data URL (the browser resizes it to JPEG first)
-  let image: VeoOptions["image"];
-  if (body.image) {
-    const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image));
+  // Optional photos, sent as data URLs (the browser resizes them to JPEG first).
+  // `images` is a list; a single `image` is still accepted.
+  const rawImages: unknown[] = Array.isArray(body.images) ? body.images : body.image ? [body.image] : [];
+  if (rawImages.length > MAX_IMAGES) {
+    return NextResponse.json({ error: `Attach at most ${MAX_IMAGES} images.` }, { status: 400 });
+  }
+  // Optional roles, one per image: "start" (first frame), "end" (last frame), "ref" (logo, product,
+  // person or style to copy). Missing or invalid roles: the first image is the start, the rest refs.
+  const rawRoles: unknown[] = Array.isArray(body.imageRoles) ? body.imageRoles : [];
+  const images: NonNullable<VeoOptions["images"]> = [];
+  for (const [index, raw] of rawImages.entries()) {
+    const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(raw));
     if (!match) {
-      return NextResponse.json({ error: "The photo must be a JPEG or PNG image." }, { status: 400 });
+      return NextResponse.json({ error: "Images must be JPEG or PNG." }, { status: 400 });
     }
     if ((match[2].length * 3) / 4 > MAX_IMAGE_BYTES) {
-      return NextResponse.json({ error: "The photo is too large (10 MB max)." }, { status: 400 });
+      return NextResponse.json({ error: "An image is too large (10 MB max each)." }, { status: 400 });
     }
-    image = { mimeType: match[1] as "image/jpeg" | "image/png", data: match[2] };
+    const role = IMAGE_ROLES.includes(rawRoles[index] as ImageRole)
+      ? (rawRoles[index] as ImageRole)
+      : index === 0
+        ? "start"
+        : "ref";
+    images.push({ mimeType: match[1] as "image/jpeg" | "image/png", data: match[2], role });
+  }
+  // At most one first frame and one last frame; extra ones become references.
+  for (const role of ["start", "end"] as const) {
+    images.filter((img) => img.role === role).slice(1).forEach((img) => (img.role = "ref"));
+  }
+  // The model allows 10 s at most per call with two or more images. 30 s is made in 10 s parts.
+  if (provider === "gemini" && images.length >= 2 && durationSeconds === 15) {
+    return NextResponse.json(
+      { error: "With two or more images pick 10 seconds or less, or 30 seconds." },
+      { status: 400 }
+    );
   }
 
   // One generation at a time on this server (each one costs money and takes minutes)
@@ -75,12 +109,13 @@ export async function POST(req: NextRequest) {
 
   try {
     const job = await startVeoGeneration(project.id, {
+      provider,
       prompt,
       negativePrompt,
       aspectRatio,
       durationSeconds,
       resolution,
-      image,
+      images: images.length ? images : undefined,
     });
     return NextResponse.json({ project, job }, { status: 202 });
   } catch (error: any) {

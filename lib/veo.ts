@@ -1,8 +1,14 @@
 import https from "node:https";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import prisma from "@/lib/db";
 import StorageService from "@/lib/storage";
 import { processUploadedVideo } from "@/lib/videoUpload";
 import { trackJob, untrackJob } from "@/lib/queue";
+import { generateOnGpu, GpuCancelledError, GPU_VIDEO_MODEL } from "@/lib/gpuVideo";
 
 /**
  * AI video generation with Google Gemini Omni (gemini-omni-1.2-flash) through the
@@ -16,17 +22,63 @@ const MAX_WAIT_MS = 15 * 60 * 1000;
 const EXPECTED_MS = 120_000; // typical generation time, used for the progress bar
 
 export const VIDEO_MODEL = process.env.OMNI_VIDEO_MODEL || "gemini-omni-1.2-flash";
-export const VEO_DURATIONS = [4, 6, 8, 10, 15] as const;
+export const VEO_DURATIONS = [4, 6, 8, 10, 15, 30] as const;
+const MAX_PART_SECONDS = 15; // longest clip the model makes in one call
+const FFMPEG_BIN = process.env.FFMPEG_PATH || "ffmpeg";
+const execFileAsync = promisify(execFile);
 export const VEO_RESOLUTIONS = ["720p", "1080p"] as const;
 
+export const VIDEO_PROVIDERS = ["gpu", "gemini"] as const;
+export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
+
 export interface VeoOptions {
+  /** "gpu" = free, LTX-2.5 on our own A100; "gemini" = paid Gemini Omni API. Default gemini. */
+  provider?: VideoProvider;
   prompt: string;
   negativePrompt?: string;
   aspectRatio: "16:9" | "9:16";
   durationSeconds: (typeof VEO_DURATIONS)[number];
   resolution: (typeof VEO_RESOLUTIONS)[number];
-  /** Optional photo to animate or use as a reference (base64, no data: prefix). */
-  image?: { data: string; mimeType: "image/jpeg" | "image/png" };
+  /**
+   * Optional photos (base64, no data: prefix), sent in order before the prompt. Each has a role:
+   * "start" (first frame), "end" (last frame) or "ref" (a logo, product, person or style to copy
+   * exactly). The model allows 10 s at most per call with two or more images.
+   */
+  images?: VeoImage[];
+}
+
+export const IMAGE_ROLES = ["start", "end", "ref"] as const;
+export type ImageRole = (typeof IMAGE_ROLES)[number];
+export interface VeoImage {
+  data: string;
+  mimeType: "image/jpeg" | "image/png";
+  role: ImageRole;
+}
+
+/** How a video of this length is split into calls: the model makes 15 s at most, 10 s with 2+ images. */
+export function planParts(durationSeconds: number, images: { role: ImageRole }[] = []) {
+  if (durationSeconds <= MAX_PART_SECONDS) return { parts: 1, partSeconds: durationSeconds };
+  // Later parts get the previous part's last frame plus every reference (and the end frame),
+  // so with any of those each part has two or more images and must be 10 s.
+  const maxPart = images.some((img) => img.role !== "start") ? 10 : MAX_PART_SECONDS;
+  const parts = Math.ceil(durationSeconds / maxPart);
+  return { parts, partSeconds: Math.round(durationSeconds / parts) };
+}
+
+/** The model input for one part: the images in order, then a line per image saying what it is for, then the prompt. */
+function buildInput(images: { data: string; mimeType: string; role: ImageRole | "prev" }[], promptText: string) {
+  if (!images.length) return promptText;
+  const roleText = {
+    prev: "is the last frame of the previous shot. Start exactly from this frame and continue the scene seamlessly, keeping the same characters, setting, lighting, camera style and audio.",
+    start: "is the first frame of the video. Start exactly from it.",
+    end: "is the last frame of the video. End exactly on it.",
+    ref: "is a reference image, not a frame of the video. Wherever this logo, product, person or style appears in the video, reproduce it exactly as in the image, with the same text, spelling, shape and colours.",
+  };
+  const notes = images.map((img, i) => `Image ${i + 1} ${roleText[img.role]}`).join("\n");
+  return [
+    ...images.map((img) => ({ type: "image", data: img.data, mime_type: img.mimeType })),
+    { type: "text", text: `${notes}\n\n${promptText}` },
+  ];
 }
 
 export function veoConfigured() {
@@ -42,8 +94,12 @@ export async function startVeoGeneration(projectId: string, options: VeoOptions)
       type: "VIDEO_GENERATION",
       status: "PROCESSING",
       progress: 1,
-      // Keep the photo itself out of the database; just note that one was sent.
-      payload: JSON.stringify({ ...options, image: options.image ? options.image.mimeType : undefined, model: VIDEO_MODEL }),
+      // Keep the photos themselves out of the database; just note how many were sent.
+      payload: JSON.stringify({
+        ...options,
+        images: options.images?.map((img) => img.role),
+        model: options.provider === "gpu" ? GPU_VIDEO_MODEL : VIDEO_MODEL,
+      }),
     },
   });
 
@@ -56,7 +112,7 @@ export async function startVeoGeneration(projectId: string, options: VeoOptions)
       await prisma.job.update({ where: { id: job.id }, data: { status: "COMPLETED", progress: 100 } });
     })
     .catch(async (err) => {
-      if (err instanceof CancelledError || abort.signal.aborted) {
+      if (err instanceof CancelledError || err instanceof GpuCancelledError || abort.signal.aborted) {
         await prisma.job.update({ where: { id: job.id }, data: { status: "CANCELLED" } }).catch(() => {});
       } else {
         console.error(`[AI VIDEO ${job.id}] failed:`, err);
@@ -74,6 +130,7 @@ export async function startVeoGeneration(projectId: string, options: VeoOptions)
 }
 
 async function runGeneration(jobId: string, projectId: string, options: VeoOptions, signal: AbortSignal) {
+  if (options.provider === "gpu") return runGpuGeneration(jobId, projectId, options, signal);
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Video generation is not set up (GEMINI_API_KEY is missing on the server).");
 
@@ -81,21 +138,94 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
   const promptText = options.negativePrompt
     ? `${options.prompt}\n\nAvoid: ${options.negativePrompt}`
     : options.prompt;
-  // With a photo, the input is a list of parts: the image first, then the prompt.
-  const input = options.image
-    ? [
-        { type: "image", data: options.image.data, mime_type: options.image.mimeType },
-        { type: "text", text: promptText },
-      ]
-    : promptText;
 
+  // Longer videos are made in parts: each part starts from the last frame of the one before,
+  // and the parts are joined at the end. References go to every part so they stay correct.
+  const images = options.images || [];
+  const { parts, partSeconds } = planParts(options.durationSeconds, images);
+  const refs = images.filter((img) => img.role === "ref");
+  const start = images.find((img) => img.role === "start");
+  const end = images.find((img) => img.role === "end");
+  const workDir = await fs.mkdtemp(path.join(process.env.TEMP_DIR || os.tmpdir(), "aivideo-"));
+  const startedAt = Date.now();
+  try {
+    const files: string[] = [];
+    let lastFrame: string | null = null;
+    for (let i = 0; i < parts; i++) {
+      if (signal.aborted) throw new CancelledError();
+      const first =
+        i === 0 ? (start ? [start] : []) : lastFrame ? [{ data: lastFrame, mimeType: "image/jpeg", role: "prev" as const }] : [];
+      const input = buildInput([...first, ...refs, ...(i === parts - 1 && end ? [end] : [])], promptText);
+      const lo = 1 + Math.round((i / parts) * 89);
+      const hi = 1 + Math.round(((i + 1) / parts) * 89);
+      const label = parts > 1 ? ` part ${i + 1}/${parts}` : "";
+      const buffer = await generatePart(jobId, apiKey, input, options, partSeconds, signal, lo, hi, label);
+      const file = path.join(workDir, `part${i}.mp4`);
+      await fs.writeFile(file, buffer);
+      files.push(file);
+      if (i < parts - 1) lastFrame = await lastFrameJpeg(file, workDir);
+    }
+    await prisma.job.update({ where: { id: jobId }, data: { progress: 95 } });
+
+    const final = files.length > 1 ? await joinParts(files, workDir) : await fs.readFile(files[0]);
+    console.log(
+      `[AI VIDEO ${jobId}] done: ${(final.length / 1e6).toFixed(1)} MB in ${Math.round((Date.now() - startedAt) / 1000)}s`
+    );
+
+    if (signal.aborted) throw new CancelledError();
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) throw new CancelledError(); // project was deleted meanwhile
+
+    const stored = await StorageService.saveUpload(final, `ai_${Date.now()}.mp4`, "video/mp4");
+    const processed = await processUploadedVideo(project, stored);
+    if (!processed.ok) throw new Error(processed.error);
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** The whole video on our own GPU (the worker makes long clips and handles images itself). */
+async function runGpuGeneration(jobId: string, projectId: string, options: VeoOptions, signal: AbortSignal) {
+  const startedAt = Date.now();
+  console.log(`[AI VIDEO ${jobId}] generating on the GPU (${options.durationSeconds}s ${options.resolution} ${options.aspectRatio}, ${options.images?.length || 0} image(s))`);
+  let last = 0;
+  const video = await generateOnGpu(options, signal, (percent) => {
+    const progress = Math.max(1, Math.min(94, Math.round(percent * 0.94)));
+    if (progress !== last) {
+      last = progress;
+      prisma.job.update({ where: { id: jobId }, data: { progress } }).catch(() => {});
+    }
+  });
+  console.log(`[AI VIDEO ${jobId}] done on the GPU: ${(video.length / 1e6).toFixed(1)} MB in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  await prisma.job.update({ where: { id: jobId }, data: { progress: 95 } });
+
+  if (signal.aborted) throw new CancelledError();
+  const project = await prisma.project.findUnique({ where: { id: projectId } });
+  if (!project) throw new CancelledError();
+  const stored = await StorageService.saveUpload(video, `ai_${Date.now()}.mp4`, "video/mp4");
+  const processed = await processUploadedVideo(project, stored);
+  if (!processed.ok) throw new Error(processed.error);
+}
+
+/** One call to the model; returns the mp4. Moves the progress bar from `lo` to `hi` meanwhile. */
+async function generatePart(
+  jobId: string,
+  apiKey: string,
+  input: string | object[],
+  options: VeoOptions,
+  partSeconds: number,
+  signal: AbortSignal,
+  lo: number,
+  hi: number,
+  label: string
+): Promise<Buffer> {
   const body = JSON.stringify({
     model: VIDEO_MODEL,
     input,
     response_format: {
       type: "video",
       aspect_ratio: options.aspectRatio,
-      duration: `${options.durationSeconds}s`,
+      duration: `${partSeconds}s`,
       resolution: options.resolution,
     },
   });
@@ -103,15 +233,16 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
   // The call blocks until the video is ready; move the progress bar meanwhile.
   const startedAt = Date.now();
   const ticker = setInterval(() => {
-    const progress = Math.min(90, 1 + Math.round(((Date.now() - startedAt) / EXPECTED_MS) * 89));
+    const progress = Math.min(hi, lo + Math.round(((Date.now() - startedAt) / EXPECTED_MS) * (hi - lo)));
     prisma.job.update({ where: { id: jobId }, data: { progress } }).catch(() => {});
   }, 5000);
 
   let status: number;
   let text: string;
   try {
+    const imageCount = Array.isArray(input) ? input.length - 1 : 0;
     console.log(
-      `[AI VIDEO ${jobId}] generating with ${VIDEO_MODEL} (${options.durationSeconds}s ${options.resolution} ${options.aspectRatio}${options.image ? ", with photo" : ""})`
+      `[AI VIDEO ${jobId}] generating${label} with ${VIDEO_MODEL} (${partSeconds}s ${options.resolution} ${options.aspectRatio}${imageCount ? `, with ${imageCount} image(s)` : ""})`
     );
     ({ status, text } = await postJson(INTERACTIONS_URL, apiKey, body, signal));
   } finally {
@@ -124,11 +255,12 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
   } catch {
     /* not JSON */
   }
+  const which = label ? ` (${label.trim()})` : "";
   if (status < 200 || status >= 300) {
-    throw new Error(apiError(data, `Video generation failed (HTTP ${status})`));
+    throw new Error(apiError(data, `Video generation failed${which} (HTTP ${status})`));
   }
   if (data.status && data.status !== "completed") {
-    throw new Error(apiError(data, `Video generation ended with status "${data.status}". Try rewording the prompt.`));
+    throw new Error(apiError(data, `Video generation${which} ended with status "${data.status}". Try rewording the prompt.`));
   }
 
   const video = findVideo(data);
@@ -136,21 +268,41 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
     const said = findText(data);
     throw new Error(
       said
-        ? `No video was returned: ${said.slice(0, 300)}`
-        : "No video was returned (the prompt may have been blocked). Try rewording the prompt."
+        ? `No video was returned${which}: ${said.slice(0, 300)}`
+        : `No video was returned${which} (the prompt may have been blocked). Try rewording the prompt.`
     );
   }
   const buffer = Buffer.from(video, "base64");
-  console.log(`[AI VIDEO ${jobId}] received ${(buffer.length / 1e6).toFixed(1)} MB in ${Math.round((Date.now() - startedAt) / 1000)}s`);
-  await prisma.job.update({ where: { id: jobId }, data: { progress: 95 } });
+  console.log(
+    `[AI VIDEO ${jobId}] received${label} ${(buffer.length / 1e6).toFixed(1)} MB in ${Math.round((Date.now() - startedAt) / 1000)}s`
+  );
+  await prisma.job.update({ where: { id: jobId }, data: { progress: hi } }).catch(() => {});
+  return buffer;
+}
 
-  if (signal.aborted) throw new CancelledError();
-  const project = await prisma.project.findUnique({ where: { id: projectId } });
-  if (!project) throw new CancelledError(); // project was deleted meanwhile
+/** The last frame of a clip as base64 JPEG, to start the next part from. */
+async function lastFrameJpeg(file: string, workDir: string): Promise<string> {
+  const out = path.join(workDir, "last.jpg");
+  await execFileAsync(FFMPEG_BIN, ["-y", "-v", "error", "-sseof", "-1", "-i", file, "-update", "1", "-q:v", "2", out]);
+  return (await fs.readFile(out)).toString("base64");
+}
 
-  const stored = await StorageService.saveUpload(buffer, `ai_${Date.now()}.mp4`, "video/mp4");
-  const processed = await processUploadedVideo(project, stored);
-  if (!processed.ok) throw new Error(processed.error);
+/** Join clips end to end; copy the streams if they match, otherwise re-encode. */
+async function joinParts(files: string[], workDir: string): Promise<Buffer> {
+  const list = path.join(workDir, "list.txt");
+  await fs.writeFile(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n"));
+  const out = path.join(workDir, "joined.mp4");
+  const base = ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list];
+  try {
+    await execFileAsync(FFMPEG_BIN, [...base, "-c", "copy", "-movflags", "+faststart", out]);
+  } catch {
+    await execFileAsync(FFMPEG_BIN, [
+      ...base,
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out,
+    ]);
+  }
+  return fs.readFile(out);
 }
 
 /** The base64 mp4 from the interaction's output steps. */
