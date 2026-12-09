@@ -21,7 +21,9 @@ export async function GET() {
  * Generate a video from a text prompt with Gemini Omni.
  * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15|30 (30 = two 15 s parts),
  *         resolution?: "720p"|"1080p", images?: ["data:image/jpeg;base64,...", ...] (max 6),
- *         imageRoles?: ("start"|"end"|"ref"|"screen")[] (one per image) }
+ *         imageRoles?: ("start"|"end"|"ref"|"screen")[] (one per image),
+ *         enhance?: boolean (Gemini only, default true: rewrite the prompt first) }
+ *       The older form { startFrame? | image?: dataURL, references?: dataURL[] } is also accepted.
  * Creates a project and a VIDEO_GENERATION job; poll /api/jobs/<job.id> until COMPLETED.
  */
 export async function POST(req: NextRequest) {
@@ -54,14 +56,23 @@ export async function POST(req: NextRequest) {
   const negativePrompt = String(body.negativePrompt || "").trim().slice(0, 1000) || undefined;
 
   // Optional photos, sent as data URLs (the browser resizes them to JPEG first).
-  // `images` is a list; a single `image` is still accepted.
-  const rawImages: unknown[] = Array.isArray(body.images) ? body.images : body.image ? [body.image] : [];
+  // `images` is a list with `imageRoles`. The older { startFrame | image, references[] } form is also accepted.
+  let rawImages: unknown[];
+  let rawRoles: unknown[];
+  if (Array.isArray(body.images)) {
+    rawImages = body.images;
+    rawRoles = Array.isArray(body.imageRoles) ? body.imageRoles : [];
+  } else {
+    const start = body.startFrame || body.image;
+    const refs: unknown[] = Array.isArray(body.references) ? body.references : [];
+    rawImages = [...(start ? [start] : []), ...refs];
+    rawRoles = [...(start ? ["start"] : []), ...refs.map(() => "ref")];
+  }
   if (rawImages.length > MAX_IMAGES) {
     return NextResponse.json({ error: `Attach at most ${MAX_IMAGES} images.` }, { status: 400 });
   }
   // Optional roles, one per image: "start" (first frame), "end" (last frame), "ref" (logo, product,
   // person or style to copy). Missing or invalid roles: the first image is the start, the rest refs.
-  const rawRoles: unknown[] = Array.isArray(body.imageRoles) ? body.imageRoles : [];
   const images: NonNullable<VeoOptions["images"]> = [];
   for (const [index, raw] of rawImages.entries()) {
     const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(raw));
@@ -89,6 +100,7 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  const enhance = body.enhance !== false;
 
   // One generation at a time on this server (each one costs money and takes minutes)
   const running = await prisma.job.findMany({
@@ -116,6 +128,7 @@ export async function POST(req: NextRequest) {
       durationSeconds,
       resolution,
       images: images.length ? images : undefined,
+      enhance,
     });
     return NextResponse.json({ project, job }, { status: 202 });
   } catch (error: any) {

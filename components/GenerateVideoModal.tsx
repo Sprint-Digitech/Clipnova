@@ -4,13 +4,31 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
-  Camera,
-  ExternalLink,
-  ImagePlus,
+  ArrowRight,
+  Ban,
+  Clapperboard,
+  Film,
+  FolderOpen,
+  Frame,
+  Home,
+  Image as ImageIcon,
+  Info,
+  LayoutGrid,
   Loader2,
-  RotateCcw,
-  Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
+  Plus,
+  PersonStanding,
+  Puzzle,
+  RectangleHorizontal,
+  RectangleVertical,
+  Search,
   Trash2,
+  Upload,
+  UserRound,
+  Video,
+  Wand2,
   X,
 } from "lucide-react";
 
@@ -21,21 +39,20 @@ interface Props {
   onGenerated?: () => void;
 }
 
-interface Clip {
-  jobId: string;
-  projectId: string;
-  prompt: string;
-  aspectRatio: "9:16" | "16:9";
-  duration: number;
-  imageCount: number;
-  status: "running" | "done" | "failed" | "cancelled";
-  progress: number;
-  videoUrl?: string;
-  error?: string;
+interface MediaProject {
+  id: string;
+  title: string;
+  aspectRatio: string;
+  thumbnailUrl: string | null;
+  sourceVideo: string | null;
+  updatedAt: string;
 }
 
+type View = "all" | "images" | "videos" | "characters" | "scenes" | "uploads" | "library" | "tools" | "trash";
+
 const DURATIONS = [4, 6, 8, 10, 15, 30]; // 30 s is made in parts, joined on the server
-const MAX_IMAGES = 6;
+const MAX_IMAGES = 6; // the video model accepts up to 6 images
+const MAX_PHOTO_EDGE = 1920; // px; larger photos are scaled down before upload
 
 /** What an attached image is for: the first frame, the last frame, a reference to copy (logo, product,
  * person), or a screenshot that is shown in the video exactly as it is (an app or website screen). */
@@ -50,6 +67,12 @@ const ROLE_TITLE: Record<ImageRole, string> = {
   ref: "Reference: a logo, product or person the video should show exactly like this. Click to change.",
   screen: "Screenshot: shown in the video exactly as it is, sharp and readable (app or website screens). Click to change.",
   end: "Last frame: the video ends on this image. Click to change.",
+};
+const ROLE_CHIP: Record<ImageRole, string> = {
+  start: "bg-coral-400 text-cream",
+  ref: "bg-sky-500 text-white",
+  screen: "bg-emerald-500 text-white",
+  end: "bg-coral-500 text-cream",
 };
 const NEXT_ROLE: Record<ImageRole, ImageRole> = { start: "ref", ref: "screen", screen: "end", end: "start" };
 
@@ -109,7 +132,6 @@ function looksLikeScreenshot(source: CanvasImageSource, width: number, height: n
   }
   return total > 0 && flat / total > 0.72;
 }
-const MAX_PHOTO_EDGE = 1920; // px; larger photos are scaled down before upload
 
 /** Draw an image source onto a canvas and return it as a JPEG data URL, scaled down if large. */
 function toJpeg(source: CanvasImageSource, width: number, height: number): string {
@@ -132,7 +154,7 @@ async function photoToJpeg(file: File): Promise<NewImage> {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("An image could not be opened. Try a JPEG or PNG."));
+      el.onerror = () => reject(new Error("This photo could not be opened. Try a JPEG or PNG."));
       el.src = url;
     });
     return {
@@ -144,15 +166,7 @@ async function photoToJpeg(file: File): Promise<NewImage> {
   }
 }
 
-function imageHint(images: AttachedImage[]) {
-  if (images.length === 0) return `Paste (Ctrl+V), drop or attach up to ${MAX_IMAGES} images.`;
-  return "Click the label under an image: Start = first frame, Ref = logo, product or person to copy, Screen = app/website screenshot shown exactly as it is, End = last frame.";
-}
-
-/**
- * AI video generator (our own GPU or Gemini Omni), laid out like a session: the prompt box stays on top for the next
- * clip, and every clip made in this session plays below it.
- */
+/** AI video studio: our own GPU (free) or Gemini Omni (paid). Describe the shot, wait, then open it in the editor. */
 export default function GenerateVideoModal({ open, onClose, onGenerated }: Props) {
   const router = useRouter();
   const [prompt, setPrompt] = useState("");
@@ -160,26 +174,34 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9">("9:16");
   const [duration, setDuration] = useState(8);
   const [hd, setHd] = useState(false);
+  // Like Google Flow: "Frames" = the photo the video starts on, "Ingredients" = reference photos
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [dragOver, setDragOver] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  // Which engine makes the clip: our own GPU (free) or the paid Gemini API.
   const [providers, setProviders] = useState<{ gpu: boolean; gemini: boolean }>({ gpu: false, gemini: false });
   const [provider, setProvider] = useState<"gpu" | "gemini">("gpu");
-  const [clips, setClips] = useState<Clip[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const promptRef = useRef<HTMLTextAreaElement>(null);
-  const pollsRef = useRef(new Map<string, ReturnType<typeof setInterval>>());
   const onGeneratedRef = useRef(onGenerated);
   onGeneratedRef.current = onGenerated;
+  const [photoMode, setPhotoMode] = useState<"ingredients" | "frames">("ingredients");
+  const [enhance, setEnhance] = useState(true);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const pickTargetRef = useRef<"ingredients" | "frames">("ingredients");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const jobRef = useRef<{ jobId: string; projectId: string } | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const generating = clips.some((c) => c.status === "running");
-  const multiImage = provider === "gemini" && images.length >= 2;
-  // 30 s is made in parts. References and end frames go into every part, which then has 2+ images
-  // and must be 10 s, so it takes three parts; otherwise two 15 s parts.
-  const longParts = images.some((img) => img.role !== "start") ? "three 10 s" : "two 15 s";
+  // Studio layout state (display only)
+  const [view, setView] = useState<View>("all");
+  const [collapsed, setCollapsed] = useState(false);
+  const [search, setSearch] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [noticeHidden, setNoticeHidden] = useState(false);
+  const [media, setMedia] = useState<MediaProject[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -187,105 +209,161 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     fetch("/api/generate-video")
       .then((r) => r.json())
       .then((d) => {
-        setEnabled(Boolean(d.enabled));
         const p = { gpu: Boolean(d.gpu), gemini: Boolean(d.gemini) };
         setProviders(p);
         setProvider((cur) => (p[cur] ? cur : p.gpu ? "gpu" : "gemini"));
+        setEnabled(Boolean(d.enabled));
       })
       .catch(() => setEnabled(false));
   }, [open]);
 
-  // Stop every poll when the page goes away (closing the window keeps them running).
-  useEffect(() => {
-    const polls = pollsRef.current;
-    return () => {
-      polls.forEach((t) => clearInterval(t));
-      polls.clear();
-    };
-  }, []);
-
-  // 15 s is not allowed with two or more images (the model's limit is 10 s then; 30 s is made in 10 s parts).
+  // Gemini cannot make a 15 s clip from several images: use 10 s then
+  const multiImage = provider === "gemini" && images.length >= 2;
   useEffect(() => {
     if (multiImage && duration === 15) setDuration(10);
   }, [multiImage, duration]);
+  const longParts = images.some((i) => i.role !== "start") ? "three 10 s" : "two 15 s";
 
-  function updateClip(jobId: string, patch: Partial<Clip>) {
-    setClips((list) => list.map((c) => (c.jobId === jobId ? { ...c, ...patch } : c)));
+  // Load the user's projects for the media grid
+  useEffect(() => {
+    if (!open) return;
+    setMediaLoading(true);
+    fetch("/api/projects")
+      .then((r) => (r.ok ? r.json() : { projects: [] }))
+      .then((d) => setMedia(d.projects || []))
+      .catch(() => setMedia([]))
+      .finally(() => setMediaLoading(false));
+  }, [open]);
+
+  // Close the settings popover on outside click; Escape closes popover, then the studio
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) setSettingsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (settingsOpen) setSettingsOpen(false);
+      else if (!busy) onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, settingsOpen, busy, onClose]);
+
+  // Grow the prompt box with its text, like the expanded composer
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.45))}px`;
+  }, [prompt, open]);
+
+  useEffect(() => () => stopPolling(), []);
+
+  function stopPolling() {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = null;
   }
 
-  function stopPoll(jobId: string) {
-    const t = pollsRef.current.get(jobId);
-    if (t) clearInterval(t);
-    pollsRef.current.delete(jobId);
+  async function fail(message: string) {
+    stopPolling();
+    const current = jobRef.current;
+    jobRef.current = null;
+    if (current) await fetch(`/api/projects/${current.projectId}`, { method: "DELETE" }).catch(() => {});
+    setError(message);
+    setBusy(false);
   }
 
-  async function addFiles(files: File[]) {
-    const picked = files.filter((f) => f.type.startsWith("image/"));
-    if (!picked.length) {
-      if (files.length) setError("Only images can be added (JPEG, PNG or WebP).");
+  /** Open the photo picker for a start frame or for reference photos. */
+  function openPicker(target: "ingredients" | "frames" = photoMode) {
+    if (images.length >= MAX_IMAGES) {
+      setError(`Up to ${MAX_IMAGES} images. Remove one to add another.`);
       return;
     }
+    pickTargetRef.current = target;
+    if (photoInputRef.current) photoInputRef.current.multiple = target === "ingredients";
+    photoInputRef.current?.click();
+  }
+
+  async function pickPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = ""; // let the same file be picked again later
+    if (!files.length) return;
+    if (files.some((f) => !f.type.startsWith("image/"))) {
+      setError("Please choose a photo (JPEG, PNG or WebP).");
+      return;
+    }
+    setError(null);
+    try {
+      if (pickTargetRef.current === "frames") {
+        const { src } = await photoToJpeg(files[0]);
+        setImages((prev) =>
+          [
+            { src, role: "start" as ImageRole },
+            ...prev.map((img) => (img.role === "start" ? { ...img, role: "ref" as ImageRole } : img)),
+          ].slice(0, MAX_IMAGES)
+        );
+      } else {
+        const room = MAX_IMAGES - images.length;
+        const added = await Promise.all(files.slice(0, room).map(photoToJpeg));
+        setImages((prev) =>
+          [...prev, ...added.map(({ src, screen }) => ({ src, role: (screen ? "screen" : "ref") as ImageRole }))].slice(
+            0,
+            MAX_IMAGES
+          )
+        );
+        if (files.length > room) setError(`Only ${MAX_IMAGES} images can be used; extra ones were skipped.`);
+      }
+    } catch (err: any) {
+      setError(err.message || "This photo could not be opened.");
+    }
+  }
+
+  /** Add pasted or dropped image files. */
+  async function addFiles(files: File[]) {
+    const photos = files.filter((f) => f.type.startsWith("image/"));
+    if (!photos.length) return false;
+    setError(null);
     const room = MAX_IMAGES - images.length;
     if (room <= 0) {
-      setError(`You can add up to ${MAX_IMAGES} images.`);
-      return;
+      setError(`Up to ${MAX_IMAGES} images. Remove one to add another.`);
+      return true;
     }
-    setError(picked.length > room ? `Only the first ${room} image(s) were added (${MAX_IMAGES} max).` : null);
     try {
-      const converted = await Promise.all(picked.slice(0, room).map(photoToJpeg));
-      setImages((list) => appendImages(list, converted));
+      const added = await Promise.all(photos.slice(0, room).map(photoToJpeg));
+      setImages((prev) => appendImages(prev, added));
+      if (photos.length > room) setError(`Only ${MAX_IMAGES} images can be used; extra ones were skipped.`);
     } catch (err: any) {
-      setError(err.message || "An image could not be opened.");
+      setError(err.message || "This image could not be opened.");
     }
+    return true;
   }
 
   function onPaste(e: React.ClipboardEvent) {
-    const files = Array.from(e.clipboardData.files || []).filter((f) => f.type.startsWith("image/"));
-    if (!files.length) return; // plain text: paste normally
-    // Keep any text that came along; only swallow the paste when it is just images.
-    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
-    addFiles(files);
+    const files = Array.from(e.clipboardData.files || []);
+    if (files.some((f) => f.type.startsWith("image/"))) {
+      e.preventDefault();
+      void addFiles(files);
+    }
   }
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
     setDragOver(false);
-    addFiles(Array.from(e.dataTransfer.files || []));
+    if (busy) return;
+    void addFiles(Array.from(e.dataTransfer.files || []));
   }
 
-  function pollClip(jobId: string, projectId: string) {
-    const timer = setInterval(async () => {
-      try {
-        const r = await fetch(`/api/jobs/${jobId}`);
-        if (!r.ok) return; // transient; try again next tick
-        const { job } = await r.json();
-        if (job.status === "COMPLETED") {
-          stopPoll(jobId);
-          const p = await fetch(`/api/projects/${projectId}`).then((res) => res.json()).catch(() => null);
-          updateClip(jobId, { status: "done", progress: 100, videoUrl: p?.project?.sourceVideo || undefined });
-          onGeneratedRef.current?.();
-        } else if (job.status === "FAILED" || job.status === "CANCELLED") {
-          stopPoll(jobId);
-          await fetch(`/api/projects/${projectId}`, { method: "DELETE" }).catch(() => {});
-          updateClip(jobId, {
-            status: job.status === "FAILED" ? "failed" : "cancelled",
-            error: job.status === "FAILED" ? job.error || "Video generation failed." : "Cancelled.",
-          });
-        } else {
-          updateClip(jobId, { progress: job.progress || 1 });
-        }
-      } catch {
-        /* network blip: keep polling */
-      }
-    }, 4000);
-    pollsRef.current.set(jobId, timer);
-  }
-
-  async function generate(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (generating || starting || prompt.trim().length < 5) return;
+  async function generate(e: React.FormEvent) {
+    e.preventDefault();
     setError(null);
-    setStarting(true);
+    setSettingsOpen(false);
+    setBusy(true);
+    setProgress(1);
     try {
       const res = await fetch("/api/generate-video", {
         method: "POST",
@@ -297,409 +375,642 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           aspectRatio,
           durationSeconds: duration,
           resolution: hd ? "1080p" : "720p",
-          images: images.length ? images.map((img) => img.src) : undefined,
-          imageRoles: images.length ? images.map((img) => img.role) : undefined,
+          images: images.length ? images.map((i) => i.src) : undefined,
+          imageRoles: images.length ? images.map((i) => i.role) : undefined,
+          enhance: provider === "gemini" && enhance,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not start generation.");
-      const clip: Clip = {
-        jobId: data.job.id,
-        projectId: data.project.id,
-        prompt: prompt.trim(),
-        aspectRatio,
-        duration,
-        imageCount: images.length,
-        status: "running",
-        progress: 1,
-      };
-      setClips((list) => [clip, ...list]);
-      pollClip(clip.jobId, clip.projectId);
+      jobRef.current = { jobId: data.job.id, projectId: data.project.id };
+
+      pollRef.current = setInterval(async () => {
+        const current = jobRef.current;
+        if (!current) return;
+        try {
+          const r = await fetch(`/api/jobs/${current.jobId}`);
+          if (!r.ok) return; // transient; try again next tick
+          const { job } = await r.json();
+          setProgress(job.progress || 1);
+          if (job.status === "COMPLETED") {
+            stopPolling();
+            onGeneratedRef.current?.();
+            router.push(`/editor/${current.projectId}`);
+          } else if (job.status === "FAILED" || job.status === "CANCELLED") {
+            await fail(job.error || "Video generation stopped.");
+          }
+        } catch {
+          /* network blip: keep polling */
+        }
+      }, 4000);
     } catch (err: any) {
-      setError(err.message || "Something went wrong.");
-    } finally {
-      setStarting(false);
+      await fail(err.message || "Something went wrong.");
     }
   }
 
-  async function cancelClip(clip: Clip) {
-    stopPoll(clip.jobId);
-    updateClip(clip.jobId, { status: "cancelled", error: "Cancelled." });
-    await fetch(`/api/jobs/${clip.jobId}`, { method: "DELETE" }).catch(() => {});
-    await fetch(`/api/projects/${clip.projectId}`, { method: "DELETE" }).catch(() => {});
-  }
-
-  function reusePrompt(clip: Clip) {
-    setPrompt(clip.prompt);
-    setAspectRatio(clip.aspectRatio);
-    if (DURATIONS.includes(clip.duration)) setDuration(clip.duration);
-    promptRef.current?.focus();
-  }
-
-  function addFrame(dataUrl: string) {
-    if (images.length >= MAX_IMAGES) {
-      setError(`You can add up to ${MAX_IMAGES} images.`);
-      return;
-    }
+  async function cancel() {
+    const current = jobRef.current;
+    if (current) await fetch(`/api/jobs/${current.jobId}`, { method: "DELETE" }).catch(() => {});
+    await fail("Cancelled.");
     setError(null);
-    setImages((list) => appendImages(list, [{ src: dataUrl }]));
-    promptRef.current?.focus();
+    onClose();
   }
 
   if (!open) return null;
 
-  const pill = (active: boolean) =>
-    `rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors disabled:opacity-40 ${
-      active ? "border-coral-500 bg-coral-500/15 text-coral-500" : "border-ink-600 text-paper/75 hover:border-coral-500/40"
+  const hasPhotos = images.length > 0;
+  const expanded = hasPhotos || prompt.length > 80 || prompt.includes("\n");
+  const canGenerate = !busy && enabled !== false && prompt.trim().length >= 5;
+  const durationIndex = Math.max(0, DURATIONS.indexOf(duration));
+  const generatingProject = jobRef.current?.projectId;
+
+  const q = search.trim().toLowerCase();
+  const visibleMedia = media.filter(
+    (p) => p.id !== generatingProject && (!q || p.title.toLowerCase().includes(q))
+  );
+  const mediaForView =
+    view === "all" ? visibleMedia : view === "videos" ? visibleMedia.filter((p) => p.sourceVideo || p.thumbnailUrl) : [];
+
+  const navTop: { id: View; label: string; icon: any }[] = [
+    { id: "all", label: "All media", icon: LayoutGrid },
+    { id: "images", label: "Images", icon: ImageIcon },
+    { id: "videos", label: "Videos", icon: Video },
+    { id: "characters", label: "Characters", icon: PersonStanding },
+    { id: "scenes", label: "Scenes", icon: Clapperboard },
+    { id: "uploads", label: "Uploads", icon: Upload },
+  ];
+
+  const navButton = (id: View, label: string, Icon: any, extra?: React.ReactNode) => (
+    <button
+      key={id}
+      type="button"
+      onClick={() => setView(id)}
+      title={collapsed ? label : undefined}
+      className={`group flex w-full items-center gap-4 rounded-2xl px-4 py-3 text-[15px] font-medium transition-colors ${
+        view === id ? "bg-coral-400/15 text-coral-500" : "text-paper hover:bg-ink-600/60"
+      } ${collapsed ? "justify-center px-0" : ""}`}
+    >
+      <Icon className="h-[22px] w-[22px] shrink-0" strokeWidth={1.8} />
+      {!collapsed && <span className="flex-1 text-left">{label}</span>}
+      {!collapsed && extra}
+    </button>
+  );
+
+  const seg = (active: boolean) =>
+    `flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium transition-colors ${
+      active ? "bg-coral-400 text-cream shadow-glow" : "text-paper hover:bg-ink-600/60"
     }`;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-paper/30 backdrop-blur-md">
-      <div className="flex w-full max-w-4xl max-h-[94vh] flex-col overflow-hidden rounded-2xl border border-ink-600 bg-ink-800 shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-ink-600 px-6 py-4">
-          <div>
-            <h2 className="flex items-center gap-2 text-xl font-bold text-paper">
-              <Sparkles className="h-5 w-5 text-coral-500" /> Generate video with AI
-            </h2>
-            <p className="mt-0.5 text-xs text-paper/75">
-              Describe a shot, add images if you like, and generate. Your clips stay below so you can make the next one
-              right away.
-            </p>
-          </div>
+  const emptyState = (Icon: any, title: string, text: string) => (
+    <div className="flex flex-col items-center justify-center py-24 text-center">
+      <Icon className="mb-4 h-10 w-10 text-coral-400/60" strokeWidth={1.5} />
+      <p className="text-base font-semibold text-paper">{title}</p>
+      <p className="mt-1 max-w-sm text-sm text-paper/70">{text}</p>
+    </div>
+  );
+
+  const generatingTile = busy && (
+    <div
+      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-2xl border border-ink-600 bg-gradient-to-br from-ink-700 to-ink-950 shadow-card ${
+        aspectRatio === "9:16" ? "aspect-[9/16] max-h-[420px]" : "aspect-video"
+      }`}
+    >
+      <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_30%_20%,rgba(255,104,69,0.18),transparent_60%)]" />
+      <Loader2 className="relative mb-3 h-8 w-8 animate-spin text-coral-400" />
+      <p className="relative text-sm font-semibold text-paper">
+        {progress >= 95 ? "Preparing the editor..." : progress < 5 && provider === "gemini" && enhance ? "Planning the shots…" : "Generating…"}
+      </p>
+      <p className="relative mt-1 text-xs text-paper/70">This usually takes 1–4 minutes</p>
+      <div className="relative mt-4 h-1.5 w-2/3 overflow-hidden rounded-full bg-ink-600">
+        <div className="h-full bg-coral-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+      </div>
+      <span className="relative mt-2 text-xs text-paper/75">{progress}%</span>
+      <p className="absolute bottom-3 left-3 right-14 truncate text-xs text-paper/75">{prompt}</p>
+      <button
+        type="button"
+        onClick={cancel}
+        className="absolute bottom-2.5 right-2.5 rounded-full border border-ink-600 bg-ink-700 px-3 py-1 text-xs font-medium text-paper hover:border-red-500/40 hover:text-red-600"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+
+  const mediaTile = (p: MediaProject) => (
+    <button
+      key={p.id}
+      type="button"
+      onClick={() => router.push(`/editor/${p.id}`)}
+      className="group relative aspect-video overflow-hidden rounded-2xl border border-ink-600 bg-ink-950 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-coral-400/50"
+    >
+      {p.thumbnailUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={p.thumbnailUrl} alt={p.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+      ) : p.sourceVideo ? (
+        <video src={p.sourceVideo} muted preload="metadata" className="h-full w-full object-cover" />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center">
+          <Film className="h-8 w-8 text-paper/30" />
+        </div>
+      )}
+      <span className="absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full bg-cream text-coral-500 shadow">
+        <Play className="h-3.5 w-3.5 fill-current" />
+      </span>
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2.5 pt-8 opacity-0 transition-opacity group-hover:opacity-100">
+        <p className="truncate text-sm font-medium text-cream">{p.title}</p>
+      </div>
+    </button>
+  );
+
+  const photoCard = (src: string, label: string, remove: () => void) => (
+    <div key={label} className="group relative aspect-square overflow-hidden rounded-2xl border border-ink-600 shadow-card">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={label} className="h-full w-full object-cover" />
+      <PersonStanding className="absolute left-3 top-3 h-6 w-6 text-cream drop-shadow" />
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-10">
+        <p className="text-xl font-medium text-cream">{label}</p>
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={remove}
+        title="Remove photo"
+        className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-cream/90 text-paper opacity-0 transition-opacity hover:text-red-600 group-hover:opacity-100"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+
+  const renderMain = () => {
+    if (view === "characters" || view === "uploads") {
+      return (
+        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 xl:grid-cols-4">
           <button
             type="button"
-            onClick={onClose}
-            title={generating ? "Close (the clip keeps generating)" : "Close"}
-            className="rounded-lg p-1.5 text-paper/60 transition-colors hover:bg-ink-600 hover:text-paper"
+            disabled={busy}
+            onClick={() => openPicker(view === "characters" ? "ingredients" : photoMode)}
+            className="flex aspect-square flex-col items-center justify-center gap-6 rounded-2xl border border-dashed border-ink-500 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 disabled:opacity-50"
           >
-            <X className="h-5 w-5" />
+            <Plus className="h-10 w-10" strokeWidth={1.5} />
+            <span className="text-base font-medium">{view === "characters" ? "New character" : "Upload photo"}</span>
           </button>
+          {view === "characters" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openPicker("ingredients")}
+              className="flex aspect-square flex-col items-center justify-center gap-6 rounded-2xl border border-dashed border-ink-500 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 disabled:opacity-50"
+            >
+              <UserRound className="h-10 w-10 fill-current" strokeWidth={1.2} />
+              <span className="text-base font-medium">Create my avatar</span>
+            </button>
+          )}
+          {images.map((img, i) =>
+            photoCard(img.src, `${ROLE_LABEL[img.role]} ${i + 1}`, () =>
+              setImages((prev) => prev.filter((_, j) => j !== i))
+            )
+          )}
+        </div>
+      );
+    }
+
+    if (view === "all" || view === "videos") {
+      if (mediaLoading && !busy) {
+        return (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="aspect-video animate-pulse rounded-2xl bg-ink-600/60" />
+            ))}
+          </div>
+        );
+      }
+      if (!busy && mediaForView.length === 0) {
+        return emptyState(
+          Wand2,
+          q ? "No media matches your search" : "Nothing created yet",
+          q ? "Try a different word." : "Describe a shot in the box below and your first AI video will appear here."
+        );
+      }
+      return (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {generatingTile}
+          {mediaForView.map(mediaTile)}
+        </div>
+      );
+    }
+
+    const empty: Record<string, [any, string, string]> = {
+      images: [ImageIcon, "No images yet", "Image generation is coming soon. Videos you create show up under Videos."],
+      scenes: [Clapperboard, "No scenes yet", "Scenes you build from your clips will show up here."],
+      library: [FolderOpen, "Your library is empty", "Collections of your media will show up here."],
+      tools: [Puzzle, "Tools", "More creative tools are coming soon."],
+      trash: [Trash2, "Trash is empty", "Deleted projects are removed for good from the dashboard."],
+    };
+    const [Icon, title, text] = empty[view];
+    return emptyState(Icon, title, text);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex bg-ink-900 font-sans text-paper">
+      <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={pickPhoto} />
+
+      {/* Sidebar */}
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-ink-600 bg-ink-800 px-5 pb-6 pt-6 transition-[width] duration-200 md:flex ${
+          collapsed ? "w-[92px]" : "w-[300px]"
+        }`}
+      >
+        <div className={`mb-8 flex items-center gap-4 ${collapsed ? "justify-center" : "px-3"}`}>
+          <button
+            type="button"
+            onClick={busy ? undefined : onClose}
+            disabled={busy}
+            title="Back to dashboard"
+            className="text-paper transition-colors hover:text-coral-500 disabled:opacity-40"
+          >
+            <Home className="h-6 w-6" strokeWidth={1.8} />
+          </button>
+          {!collapsed && <span className="flex-1 truncate font-display text-xl font-bold">AI Studio</span>}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          {enabled === false && (
-            <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700">
-              AI video generation is not available right now: the GPU video server is not running and no Gemini API key is set.
-            </div>
-          )}
-          {error && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span className="flex-1">{error}</span>
-              <button type="button" onClick={() => setError(null)} className="opacity-70 hover:opacity-100">
-                <X className="h-3.5 w-3.5" />
+        <nav className="space-y-1.5">{navTop.map((n) => navButton(n.id, n.label, n.icon))}</nav>
+        <div className="my-4 h-px bg-ink-600" />
+        {navButton("library", "Library", FolderOpen, <Plus className="h-5 w-5 text-paper/70" />)}
+        <div className="my-4 h-px bg-ink-600" />
+        {navButton("tools", "Tools", Puzzle, <Plus className="h-5 w-5 text-paper/70" />)}
+
+        <div className="mt-auto space-y-1.5">
+          {navButton("trash", "Trash", Trash2)}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className={`flex w-full items-center gap-4 rounded-2xl px-4 py-3 text-[15px] font-medium text-paper hover:bg-ink-600/60 ${
+              collapsed ? "justify-center px-0" : ""
+            }`}
+          >
+            {collapsed ? <PanelLeftOpen className="h-[22px] w-[22px]" /> : <PanelLeftClose className="h-[22px] w-[22px]" />}
+            {!collapsed && <span>Collapse</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main column */}
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* Top bar */}
+        <header className="flex items-center gap-3 px-4 pb-4 pt-5 md:pr-8">
+          <button
+            type="button"
+            onClick={busy ? undefined : onClose}
+            disabled={busy}
+            className="text-paper md:hidden"
+            title="Back to dashboard"
+          >
+            <Home className="h-6 w-6" />
+          </button>
+          <div className="mx-auto flex w-full max-w-[600px] items-center gap-3">
+            <label className="flex h-12 flex-1 items-center gap-3 rounded-full border border-ink-600 bg-ink-700 px-5 focus-within:border-coral-400">
+              <Search className="h-5 w-5 text-paper/70" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search your media"
+                className="w-full bg-transparent text-sm text-paper placeholder-paper/40 focus:outline-none"
+              />
+            </label>
+          </div>
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setView("all");
+                textareaRef.current?.focus();
+              }}
+              title="New video"
+              className="text-paper hover:text-coral-500 disabled:opacity-40"
+            >
+              <Plus className="h-6 w-6" />
+            </button>
+            <button
+              type="button"
+              onClick={busy ? cancel : onClose}
+              title={busy ? "Cancel generation and close" : "Close"}
+              className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-coral-400 bg-ink-700 text-paper hover:bg-coral-50"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable content */}
+        <main className="flex-1 overflow-y-auto px-4 pb-48 md:pr-8">
+          {enabled === false && !noticeHidden && (
+            <div className="mb-4 flex items-center gap-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-6 py-4 text-amber-700">
+              <Info className="h-5 w-5 shrink-0" />
+              <p className="flex-1 text-[15px]">
+                AI video generation is not available right now: the GPU video server is not running and no Gemini API key is set.
+              </p>
+              <button type="button" onClick={() => setNoticeHidden(true)} className="hover:text-amber-900">
+                <X className="h-5 w-5" />
               </button>
             </div>
           )}
+          {error && (
+            <div className="mb-4 flex items-center gap-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-6 py-4 text-red-600">
+              <AlertCircle className="h-5 w-5 shrink-0" />
+              <p className="flex-1 text-[15px]">{error}</p>
+              <button type="button" onClick={() => setError(null)} className="hover:text-red-800">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+          )}
+          {renderMain()}
+        </main>
 
-          {/* Prompt box: images, text and settings in one place */}
-          <form onSubmit={generate}>
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={onDrop}
-              className={`rounded-2xl border bg-ink-900 transition-colors ${
-                dragOver ? "border-coral-500 ring-2 ring-coral-500/30" : "border-ink-600 focus-within:border-coral-500"
-              }`}
-            >
-              {images.length > 0 && (
-                <div className="flex flex-wrap gap-2 px-3 pt-3">
-                  {images.map((img, i) => (
-                    <div key={i} className="group relative flex flex-col items-center gap-1">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={img.src} alt={`Image ${i + 1}`} className="h-16 w-16 rounded-lg border border-ink-600 object-cover" />
-                      <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[10px] font-bold text-white">
-                        {i + 1}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setImages((list) => cycleRole(list, i))}
-                        title={ROLE_TITLE[img.role]}
-                        className={`w-16 rounded-md border px-1 py-0.5 text-[10px] font-semibold transition-colors ${
-                          img.role === "ref"
-                            ? "border-sky-500/50 bg-sky-500/15 text-sky-500"
-                            : img.role === "screen"
-                              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-500"
-                              : "border-coral-500/50 bg-coral-500/15 text-coral-500"
-                        }`}
-                      >
-                        {ROLE_LABEL[img.role]}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setImages((list) => list.filter((_, j) => j !== i))}
-                        title="Remove image"
-                        className="absolute -right-1.5 -top-1.5 rounded-full bg-ink-700 p-0.5 text-paper shadow ring-1 ring-ink-600 hover:bg-red-500 hover:text-white"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
+        <p className="pointer-events-none absolute bottom-3 left-4 hidden text-xs text-paper/60 lg:block">
+          AI can make mistakes, so double check it
+        </p>
+
+        {/* Composer */}
+        <form
+          onSubmit={(e) => {
+            if (!canGenerate) {
+              e.preventDefault();
+              return;
+            }
+            generate(e);
+          }}
+          className="absolute inset-x-0 bottom-8 z-10 flex justify-center px-4"
+        >
+          <div
+            ref={settingsRef}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!busy) setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={onDrop}
+            className={`relative w-full max-w-[830px] rounded-[28px] border border-ink-600 bg-ink-700/95 shadow-card backdrop-blur-xl transition-all ${
+              expanded ? "bg-gradient-to-br from-ink-700 via-ink-700 to-coral-50" : ""
+            } ${dragOver ? "ring-2 ring-coral-400" : ""}`}
+          >
+            {/* Settings popover */}
+            {settingsOpen && (
+              <div className="absolute bottom-[calc(100%-8px)] right-24 z-20 w-[370px] max-w-[calc(100vw-2rem)] rounded-[24px] border border-ink-600 bg-ink-800 p-2.5 shadow-card">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button type="button" disabled title="Image generation is coming soon" className={`${seg(false)} cursor-not-allowed opacity-60`}>
+                    <ImageIcon className="h-4 w-4" /> Image
+                  </button>
+                  <button type="button" className={seg(true)}>
+                    <Video className="h-4 w-4" /> Video
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPhotoMode("frames")}
+                    title="The + button adds the photo the video starts on"
+                    className={seg(photoMode === "frames")}
+                  >
+                    <Frame className="h-4 w-4" /> Frames
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPhotoMode("ingredients")}
+                    title="The + button adds reference photos: characters, products, screenshots"
+                    className={seg(photoMode === "ingredients")}
+                  >
+                    <Puzzle className="h-4 w-4" /> Ingredients
+                  </button>
+                </div>
+
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-2xl bg-ink-900 p-1">
+                  {(["16:9", "9:16"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setAspectRatio(r)}
+                      className={`flex flex-col items-center gap-1 rounded-xl py-2 text-sm font-medium transition-colors ${
+                        aspectRatio === r ? "bg-coral-400 text-cream" : "text-paper hover:bg-ink-600/60"
+                      }`}
+                    >
+                      {r === "16:9" ? <RectangleHorizontal className="h-4 w-4" /> : <RectangleVertical className="h-4 w-4" />}
+                      {r}
+                    </button>
                   ))}
                 </div>
-              )}
+
+                {providers.gpu && providers.gemini ? (
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-2xl bg-ink-900 p-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setProvider("gpu")}
+                      title="Made on our own GPU server: free"
+                      className={seg(provider === "gpu")}
+                    >
+                      Free GPU (LTX-2.5)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setProvider("gemini")}
+                      title="Made by Google Gemini Omni: paid per clip"
+                      className={seg(provider === "gemini")}
+                    >
+                      Gemini Omni (paid)
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-1.5 flex items-center justify-between rounded-2xl border border-ink-600 bg-ink-700 px-4 py-3 text-sm font-medium">
+                    <span>{providers.gemini ? "Gemini Omni (paid)" : "Free GPU (LTX-2.5)"}</span>
+                  </div>
+                )}
+
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setHd(false)}
+                    className={`rounded-2xl py-2.5 text-sm font-medium ${!hd ? "bg-coral-400 text-cream" : "bg-ink-900 text-paper hover:bg-ink-600/60"}`}
+                  >
+                    720p
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setHd(true)}
+                    className={`rounded-2xl py-2.5 text-sm font-medium ${hd ? "bg-coral-400 text-cream" : "bg-ink-900 text-paper hover:bg-ink-600/60"}`}
+                  >
+                    1080p
+                  </button>
+                </div>
+
+                <div className="mt-1.5 px-2.5 pb-1 pt-2">
+                  <div className="mb-3 flex justify-between text-sm font-medium">
+                    <span className="text-paper/80">Length</span>
+                    <span>{duration} Sec</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={DURATIONS.length - 1}
+                    step={1}
+                    value={durationIndex}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const d = DURATIONS[Number(e.target.value)];
+                      setDuration(multiImage && d === 15 ? 10 : d);
+                    }}
+                    className="w-full cursor-pointer accent-coral-400"
+                  />
+                  {duration === 30 && provider === "gemini" && (
+                    <p className="mt-2 text-xs text-paper/60">Made as {longParts} parts</p>
+                  )}
+                </div>
+
+                <div className="mt-2 grid grid-cols-4 gap-1 rounded-2xl bg-ink-900 p-1">
+                  {[1, 2, 3, 4].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={n !== 1}
+                      title={n !== 1 ? "One video at a time on this server" : undefined}
+                      className={`rounded-xl py-2.5 text-sm font-medium ${
+                        n === 1 ? "bg-coral-400 text-cream" : "cursor-not-allowed text-paper/35"
+                      }`}
+                    >
+                      x{n}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-2 flex items-center gap-2 rounded-2xl border border-ink-600 bg-ink-700 px-3.5 py-2.5">
+                  <Ban className="h-4 w-4 shrink-0 text-paper/50" />
+                  <input
+                    value={negativePrompt}
+                    onChange={(e) => setNegativePrompt(e.target.value)}
+                    disabled={busy}
+                    placeholder="Avoid (optional): text, watermarks…"
+                    className="w-full bg-transparent text-sm text-paper placeholder-paper/40 focus:outline-none"
+                  />
+                </div>
+
+                {provider === "gemini" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEnhance((v) => !v)}
+                  className="mt-2 flex w-full items-center gap-3 rounded-2xl border border-ink-600 bg-ink-700 px-3.5 py-2.5 text-left"
+                >
+                  <Wand2 className="h-4 w-4 shrink-0 text-coral-500" />
+                  <span className="flex-1">
+                    <span className="block text-sm font-medium">Enhance prompt</span>
+                    <span className="block text-xs text-paper/60">Turns a long brief into a clean shot plan first</span>
+                  </span>
+                  <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${enhance ? "bg-coral-400" : "bg-ink-500"}`}>
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-cream shadow transition-all ${enhance ? "left-[18px]" : "left-0.5"}`} />
+                  </span>
+                </button>
+                )}
+
+                <p className="px-2 pb-1 pt-3 text-center text-sm text-paper/75">
+                  Generates <span className="underline underline-offset-2">1 clip with sound</span>, then opens it in the editor
+                </p>
+              </div>
+            )}
+
+            {/* Attached photos: start frame + reference photos */}
+            {hasPhotos && (
+              <div className="flex flex-wrap gap-3 px-5 pt-4">
+                {images.map((img, i) => (
+                  <div key={i} className="group relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={img.src} alt={ROLE_LABEL[img.role]} className="h-16 w-16 rounded-xl border border-ink-600 object-cover" />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setImages((l) => cycleRole(l, i))}
+                      title={ROLE_TITLE[img.role]}
+                      className={`absolute bottom-1 left-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${ROLE_CHIP[img.role]}`}
+                    >
+                      {ROLE_LABEL[img.role]}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
+                      title="Remove photo"
+                      className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-cream opacity-0 ring-1 ring-ink-600 transition-opacity group-hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 px-3 py-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openPicker()}
+                title={photoMode === "frames" ? "Add the start frame" : "Add reference photos (characters, screenshots)"}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-ink-600 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 disabled:opacity-40"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+
+              {expanded && <div className="flex-1" />}
+
               <textarea
-                ref={promptRef}
+                ref={textareaRef}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 onPaste={onPaste}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) generate();
+                  if (e.key === "Enter" && !e.shiftKey && !expanded && canGenerate) {
+                    e.preventDefault();
+                    (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
+                  }
                 }}
-                rows={3}
+                disabled={busy}
+                rows={1}
                 maxLength={4000}
-                placeholder="Describe your shot, e.g. Slow cinematic drone shot over a misty tea plantation at sunrise, birds chirping. Paste or drop images here too."
-                className="w-full resize-none bg-transparent px-3.5 py-3 text-sm text-paper placeholder-paper/40 focus:outline-none"
+                placeholder="What do you want to create?"
+                className={`resize-none bg-transparent text-[17px] text-paper placeholder-paper/45 focus:outline-none ${
+                  expanded ? "order-first mb-1 w-full basis-full px-2 pt-1 leading-relaxed" : "min-w-0 flex-1 py-1.5"
+                }`}
               />
-              <div className="flex items-center gap-2 px-3 pb-2.5 text-[11px] text-paper/60">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    e.target.value = ""; // let the same files be picked again later
-                    addFiles(files);
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={images.length >= MAX_IMAGES}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1 text-xs font-semibold text-paper/75 transition-colors hover:border-coral-500/50 hover:text-coral-500 disabled:opacity-40"
-                >
-                  <ImagePlus className="h-3.5 w-3.5" /> Images {images.length > 0 && `${images.length}/${MAX_IMAGES}`}
-                </button>
-                <span className="truncate" title={imageHint(images)}>
-                  {imageHint(images)}
-                </span>
-              </div>
-            </div>
 
-            <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-3">
-              {providers.gpu && providers.gemini && (
-                <div>
-                  <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-paper/60">Engine</div>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      className={pill(provider === "gpu")}
-                      onClick={() => setProvider("gpu")}
-                      title="LTX-2.5 on our own GPU: free, with sound. Takes a few minutes."
-                    >
-                      Free (GPU)
-                    </button>
-                    <button
-                      type="button"
-                      className={pill(provider === "gemini")}
-                      onClick={() => setProvider("gemini")}
-                      title="Gemini Omni API: paid per clip"
-                    >
-                      Gemini (paid)
-                    </button>
-                  </div>
-                </div>
-              )}
-              <div>
-                <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-paper/60">Format</div>
-                <div className="flex gap-1.5">
-                  <button type="button" className={pill(aspectRatio === "9:16")} onClick={() => setAspectRatio("9:16")}>
-                    9:16 Reel
-                  </button>
-                  <button type="button" className={pill(aspectRatio === "16:9")} onClick={() => setAspectRatio("16:9")}>
-                    16:9 Wide
-                  </button>
-                </div>
-              </div>
-              <div>
-                <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-paper/60">Length</div>
-                <div className="flex gap-1.5">
-                  {DURATIONS.map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      disabled={multiImage && d === 15}
-                      title={
-                        multiImage && d === 15
-                          ? "Not available with two or more images (10 s max per part); pick 10s or 30s"
-                          : d > 15 && provider === "gemini"
-                            ? `Made from ${longParts} parts joined together: takes longer and costs ${
-                                longParts.startsWith("three") ? "three" : "two"
-                              } times as much`
-                            : undefined
-                      }
-                      className={pill(duration === d)}
-                      onClick={() => setDuration(d)}
-                    >
-                      {d}s
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-paper/60">Resolution</div>
-                <div className="flex gap-1.5">
-                  <button type="button" className={pill(!hd)} onClick={() => setHd(false)}>
-                    720p
-                  </button>
-                  <button type="button" className={pill(hd)} onClick={() => setHd(true)}>
-                    1080p
-                  </button>
-                </div>
-              </div>
-              <div className="min-w-[10rem] flex-1">
-                <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-paper/60">Avoid (optional)</div>
-                <input
-                  value={negativePrompt}
-                  onChange={(e) => setNegativePrompt(e.target.value)}
-                  placeholder="e.g. text, watermarks"
-                  className="w-full rounded-lg border border-ink-600 bg-ink-900 px-2.5 py-1 text-xs text-paper placeholder-paper/40 focus:border-coral-500 focus:outline-none"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((o) => !o)}
+                className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium text-paper transition-colors ${
+                  settingsOpen ? "border-coral-400 bg-coral-50 text-coral-600" : "border-ink-600 bg-ink-800 hover:border-coral-400/60"
+                }`}
+              >
+                <span className="hidden sm:inline">Video · {hd ? "1080p" : "720p"} · {duration}s</span>
+                <span className="sm:hidden">{duration}s</span>
+                {aspectRatio === "16:9" ? <RectangleHorizontal className="h-4 w-4" /> : <RectangleVertical className="h-4 w-4" />}
+                <span>x1</span>
+              </button>
+
               <button
                 type="submit"
-                disabled={generating || starting || enabled === false || prompt.trim().length < 5}
-                title={generating ? "Wait for the current clip to finish" : "Generate (Ctrl+Enter)"}
-                className="ml-auto flex items-center gap-2 rounded-xl bg-coral-400 px-5 py-2.5 text-sm font-semibold text-cream shadow-glow transition-all hover:bg-coral-300 disabled:opacity-50"
+                disabled={!canGenerate}
+                title={busy ? "Generating…" : "Generate"}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
+                  canGenerate ? "bg-coral-400 text-cream shadow-glow hover:bg-coral-300" : "bg-ink-600 text-paper/40"
+                }`}
               >
-                {generating || starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                {starting ? "Starting..." : generating ? "Generating..." : clips.length ? "Generate next" : "Generate"}
+                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowRight className="h-5 w-5" />}
               </button>
             </div>
-          </form>
-
-          {/* Clips made in this session, newest first */}
-          {clips.length > 0 && (
-            <div className="mt-6">
-              <div className="mb-3 text-xs font-medium uppercase tracking-wider text-paper/60">
-                Your clips ({clips.length})
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {clips.map((clip) => (
-                  <ClipCard
-                    key={clip.jobId}
-                    clip={clip}
-                    onCancel={() => cancelClip(clip)}
-                    onDismiss={() => setClips((list) => list.filter((c) => c.jobId !== clip.jobId))}
-                    onReuse={() => reusePrompt(clip)}
-                    onOpen={() => router.push(`/editor/${clip.projectId}`)}
-                    onUseFrame={addFrame}
-                    onFrameError={setError}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ClipCard({
-  clip,
-  onCancel,
-  onDismiss,
-  onReuse,
-  onOpen,
-  onUseFrame,
-  onFrameError,
-}: {
-  clip: Clip;
-  onCancel: () => void;
-  onDismiss: () => void;
-  onReuse: () => void;
-  onOpen: () => void;
-  onUseFrame: (dataUrl: string) => void;
-  onFrameError: (message: string) => void;
-}) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const tall = clip.aspectRatio === "9:16";
-
-  function captureFrame() {
-    const v = videoRef.current;
-    if (!v || !v.videoWidth) return;
-    try {
-      onUseFrame(toJpeg(v, v.videoWidth, v.videoHeight));
-    } catch {
-      onFrameError("This frame could not be captured.");
-    }
-  }
-
-  const btn =
-    "flex items-center gap-1 rounded-lg border border-ink-600 px-2 py-1 text-[11px] font-semibold text-paper/75 transition-colors hover:border-coral-500/50 hover:text-coral-500";
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-ink-600 bg-ink-900">
-      <div className={`flex items-center justify-center bg-black ${tall ? "h-80" : "aspect-video"}`}>
-        {clip.status === "done" && clip.videoUrl ? (
-          <video
-            ref={videoRef}
-            src={clip.videoUrl}
-            controls
-            loop
-            playsInline
-            preload="metadata"
-            className="h-full w-full object-contain"
-          />
-        ) : clip.status === "running" ? (
-          <div className="w-3/4 space-y-2 text-center text-xs text-white/80">
-            <Loader2 className="mx-auto h-6 w-6 animate-spin text-coral-400" />
-            <div>{clip.progress >= 95 ? "Finishing up..." : "Generating… usually 1–4 minutes"}</div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-              <div className="h-full bg-coral-400 transition-all duration-500" style={{ width: `${clip.progress}%` }} />
-            </div>
-            <div className="text-white/60">{clip.progress}%</div>
           </div>
-        ) : clip.status === "done" ? (
-          <div className="px-4 text-center text-xs text-white/70">Ready. Open it in the editor to watch.</div>
-        ) : (
-          <div className="flex items-start gap-2 px-4 text-xs text-red-300">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{clip.error}</span>
-          </div>
-        )}
-      </div>
-      <div className="space-y-2 p-3">
-        <p className="line-clamp-2 text-xs text-paper/85" title={clip.prompt}>
-          {clip.prompt}
-        </p>
-        <div className="text-[10px] text-paper/50">
-          {clip.aspectRatio} · {clip.duration}s{clip.imageCount ? ` · ${clip.imageCount} image(s)` : ""}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {clip.status === "running" && (
-            <button type="button" onClick={onCancel} className={btn}>
-              <X className="h-3 w-3" /> Cancel
-            </button>
-          )}
-          {clip.status === "done" && (
-            <>
-              <button type="button" onClick={onOpen} className={btn}>
-                <ExternalLink className="h-3 w-3" /> Open in editor
-              </button>
-              {clip.videoUrl && (
-                <button type="button" onClick={captureFrame} className={btn} title="Add the paused frame as an image for the next clip">
-                  <Camera className="h-3 w-3" /> Use this frame
-                </button>
-              )}
-            </>
-          )}
-          {clip.status !== "running" && (
-            <button type="button" onClick={onReuse} className={btn}>
-              <RotateCcw className="h-3 w-3" /> Reuse prompt
-            </button>
-          )}
-          {(clip.status === "failed" || clip.status === "cancelled") && (
-            <button type="button" onClick={onDismiss} className={btn}>
-              <Trash2 className="h-3 w-3" /> Dismiss
-            </button>
-          )}
-        </div>
+        </form>
       </div>
     </div>
   );

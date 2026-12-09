@@ -45,6 +45,8 @@ export interface VeoOptions {
    * exactly) or "screen" (an app or website screenshot to show exactly as it is). The model allows 10 s at most per call with two or more images.
    */
   images?: VeoImage[];
+  /** Gemini only: rewrite the prompt into a clean shot plan before generating (like Google Flow). Default true. */
+  enhance?: boolean;
 }
 
 export const IMAGE_ROLES = ["start", "end", "ref", "screen"] as const;
@@ -81,6 +83,10 @@ function buildInput(images: { data: string; mimeType: string; role: ImageRole | 
     { type: "text", text: `${notes}\n\n${promptText}` },
   ];
 }
+
+export const MAX_REFERENCES = 6;
+/** Text model that turns a long brief into a clean shot-by-shot video prompt. */
+export const PROMPT_MODEL = process.env.PROMPT_ENHANCER_MODEL || "gemini-4-hydrogen";
 
 export function veoConfigured() {
   return Boolean(process.env.GEMINI_API_KEY);
@@ -136,9 +142,17 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
   if (!apiKey) throw new Error("Video generation is not set up (GEMINI_API_KEY is missing on the server).");
 
   // No negative-prompt parameter in this API: say it in the prompt instead.
-  const promptText = options.negativePrompt
+  const userPrompt = options.negativePrompt
     ? `${options.prompt}\n\nAvoid: ${options.negativePrompt}`
     : options.prompt;
+
+  // Like Google Flow: turn a long brief into a clean shot plan that matches the photos actually attached.
+  let promptText = userPrompt;
+  if (options.enhance !== false) {
+    await prisma.job.update({ where: { id: jobId }, data: { progress: 3 } }).catch(() => {});
+    promptText = await enhancePrompt(apiKey, userPrompt, options, signal);
+    if (signal.aborted) throw new CancelledError();
+  }
 
   // Longer videos are made in parts: each part starts from the last frame of the one before,
   // and the parts are joined at the end. References go to every part so they stay correct.
@@ -304,6 +318,87 @@ async function joinParts(files: string[], workDir: string): Promise<Buffer> {
     ]);
   }
   return fs.readFile(out);
+}
+
+/** Image parts, each preceded by a sentence saying what it is for (the API reads roles from the text). */
+function buildImageParts(options: VeoOptions) {
+  const parts: any[] = [];
+  (options.images || []).forEach((img, i) => {
+    parts.push({ type: "text", text: `IMAGE ${i + 1} is ${ROLE_NAMES[img.role]}:` });
+    parts.push({ type: "image", data: img.data, mime_type: img.mimeType });
+  });
+  return parts;
+}
+
+/** What each attached image is for, in words the prompt planner can use. */
+const ROLE_NAMES: Record<ImageRole, string> = {
+  start: "the FIRST FRAME (the video starts exactly on it)",
+  end: "the LAST FRAME (the video ends exactly on it)",
+  ref: "a REFERENCE (a logo, product, person or style to reproduce exactly; not a frame of the video)",
+  screen: "a SCREENSHOT (an app or website to show on a phone, laptop or monitor screen exactly as it is)",
+};
+
+const ENHANCER_INSTRUCTIONS = (o: VeoOptions) => `You are the prompt planner of an AI video tool, like the one inside Google Flow.
+Rewrite the user's brief into ONE clear prompt for a video model that makes a ${o.durationSeconds}-second, ${o.aspectRatio} video with sound.
+
+Attached to this request: ${o.images?.length ? `${o.images.length} image(s), each introduced by a line saying what it is for` : "no images"}. Look at them to describe them accurately. The video model gets the same images with the same roles but may number them differently, so refer to each image by what it shows (for example "the logo from the reference image"), not by its number.
+
+Rules:
+- Keep the user's style, characters, story, and any on-screen software screen exactly as they intend.
+- Resolve contradictions using what is actually attached. If the brief talks about a previous clip, a final frame or a start frame but no such frame is attached, drop those instructions and treat this clip as self-contained.
+- For every reference or screenshot say plainly how to use it (for example "show the app screenshot on the laptop screen in the final shot, sharp and unchanged"). Never let a reference image be the first frame or stay pasted on screen the whole time unless the brief clearly wants that.
+- Write a timecoded shot plan that adds up to exactly ${o.durationSeconds} seconds, e.g. "[0-5s] ...", "[5-10s] ...". Describe action, camera and transitions concretely.
+- Keep the same character design in every shot when characters appear.
+- Copy any voiceover or dialogue word for word, in double quotes, and say who speaks it and in what tone. Do not shorten or rewrite it. If it is too long for ${o.durationSeconds} seconds, keep it anyway and ask for a slightly faster pace.
+- Keep the user's negatives (no subtitles, no logos, no fade to black, etc.) as one short "Avoid:" line.
+- Output only the final video prompt as plain text, under 2500 characters. No preamble, no markdown headings, no explanations.
+
+USER BRIEF:
+`;
+
+/** Ask a text model to turn the brief into a shot plan. Falls back to the original prompt on any error. */
+async function enhancePrompt(apiKey: string, prompt: string, options: VeoOptions, signal: AbortSignal) {
+  try {
+    const body = JSON.stringify({
+      model: PROMPT_MODEL,
+      input: [...buildImageParts(options), { type: "text", text: ENHANCER_INSTRUCTIONS(options) + prompt }],
+    });
+    const { status, text } = await postJson(INTERACTIONS_URL, apiKey, body, signal);
+    let data: any = {};
+    try {
+      data = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    const rewritten = findLastText(data).trim();
+    if (status < 200 || status >= 300 || rewritten.length < 20) {
+      console.warn(`[AI VIDEO] prompt enhancer skipped (HTTP ${status}): ${apiError(data, "no text returned")}`);
+      return prompt;
+    }
+    console.log(`[AI VIDEO] enhanced prompt with ${PROMPT_MODEL}:\n${rewritten}`);
+    return rewritten.slice(0, 4000);
+  } catch (err: any) {
+    if (err instanceof CancelledError) throw err;
+    console.warn("[AI VIDEO] prompt enhancer failed, using the original prompt:", err?.message || err);
+    return prompt;
+  }
+}
+
+/** The text of the model's final answer (skips thinking steps). */
+function findLastText(data: any): string {
+  if (typeof data?.output_text === "string") return data.output_text;
+  const steps: any[] = data?.steps || [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.type && !["model_output", "output", "model"].includes(step.type)) continue;
+    const items = Array.isArray(step?.content) ? step.content : step?.content ? [step.content] : [];
+    const text = items
+      .filter((it: any) => it?.type === "text" && it.text)
+      .map((it: any) => it.text)
+      .join("\n");
+    if (text.trim()) return text;
+  }
+  return findText(data);
 }
 
 /** The base64 mp4 from the interaction's output steps. */
