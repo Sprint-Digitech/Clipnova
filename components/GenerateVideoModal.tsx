@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import PreviewScreen, { PreviewItem } from "@/components/ai-studio/PreviewScreen";
 import {
   AlertCircle,
+  CornerDownLeft,
   ArrowRight,
   Ban,
   Clapperboard,
@@ -203,6 +205,12 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const settingsRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // Like Flow: the prompt being generated shows on its tile; finished clips open in a preview here
+  const [submittedPrompt, setSubmittedPrompt] = useState("");
+  const submittedPromptRef = useRef("");
+  const submittedImagesRef = useRef<string[]>([]);
+  const [preview, setPreview] = useState<{ item: PreviewItem; prompt: string | null; refImages: string[] } | null>(null);
+
   useEffect(() => {
     if (!open) return;
     setError(null);
@@ -225,15 +233,63 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const longParts = images.some((i) => i.role !== "start") ? "three 10 s" : "two 15 s";
 
   // Load the user's projects for the media grid
-  useEffect(() => {
-    if (!open) return;
+  function loadMedia() {
     setMediaLoading(true);
-    fetch("/api/projects")
+    return fetch("/api/projects")
       .then((r) => (r.ok ? r.json() : { projects: [] }))
       .then((d) => setMedia(d.projects || []))
       .catch(() => setMedia([]))
       .finally(() => setMediaLoading(false));
+  }
+  useEffect(() => {
+    if (!open) return;
+    void loadMedia();
   }, [open]);
+
+  /** Open a clip in the preview page; the prompt comes from its generation job when not known. */
+  async function openPreview(item: PreviewItem, knownPrompt?: string, refImages: string[] = []) {
+    setPreview({ item, prompt: knownPrompt || null, refImages });
+    try {
+      const r = await fetch(`/api/projects/${item.id}`);
+      if (!r.ok) return;
+      const { project } = await r.json();
+      const job = (project.jobs || []).find((j: any) => j.type === "VIDEO_GENERATION");
+      let jobPrompt: string | null = null;
+      try {
+        jobPrompt = job?.payload ? JSON.parse(job.payload).prompt || null : null;
+      } catch {
+        /* payload not JSON */
+      }
+      setPreview((cur) =>
+        cur && cur.item.id === item.id
+          ? {
+              ...cur,
+              item: {
+                id: project.id,
+                title: project.title,
+                thumbnailUrl: project.thumbnailUrl,
+                sourceVideo: project.sourceVideo,
+                duration: project.duration,
+              },
+              prompt: cur.prompt || jobPrompt,
+            }
+          : cur
+      );
+    } catch {
+      /* the preview still works with what we have */
+    }
+  }
+
+  async function deleteFromPreview(id: string) {
+    const res = await fetch(`/api/projects/${id}`, { method: "DELETE" }).catch(() => null);
+    if (!res || !res.ok) {
+      setError("Could not delete this video. Please try again.");
+      return;
+    }
+    setMedia((prev) => prev.filter((p) => p.id !== id));
+    setPreview(null);
+    onGeneratedRef.current?.();
+  }
 
   // Close the settings popover on outside click; Escape closes popover, then the studio
   useEffect(() => {
@@ -244,6 +300,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (settingsOpen) setSettingsOpen(false);
+      else if (preview) setPreview(null);
       else if (!busy) onClose();
     };
     document.addEventListener("mousedown", onDown);
@@ -252,7 +309,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, settingsOpen, busy, onClose]);
+  }, [open, settingsOpen, busy, onClose, preview]);
 
   // Grow the prompt box with its text, like the expanded composer
   useEffect(() => {
@@ -274,6 +331,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     const current = jobRef.current;
     jobRef.current = null;
     if (current) await fetch(`/api/projects/${current.projectId}`, { method: "DELETE" }).catch(() => {});
+    setPrompt((cur) => cur || submittedPromptRef.current); // give the prompt back so it can be retried
     setError(message);
     setBusy(false);
   }
@@ -364,6 +422,9 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     setSettingsOpen(false);
     setBusy(true);
     setProgress(1);
+    setSubmittedPrompt(prompt);
+    submittedPromptRef.current = prompt;
+    submittedImagesRef.current = images.map((i) => i.src);
     try {
       const res = await fetch("/api/generate-video", {
         method: "POST",
@@ -383,6 +444,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not start generation.");
       jobRef.current = { jobId: data.job.id, projectId: data.project.id };
+      setPrompt(""); // like Flow: the composer clears and the prompt moves to the generating tile
 
       pollRef.current = setInterval(async () => {
         const current = jobRef.current;
@@ -394,8 +456,17 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           setProgress(job.progress || 1);
           if (job.status === "COMPLETED") {
             stopPolling();
+            jobRef.current = null;
             onGeneratedRef.current?.();
-            router.push(`/editor/${current.projectId}`);
+            // Stay in the studio: show the finished clip in the preview page
+            await loadMedia();
+            setBusy(false);
+            setView("all");
+            void openPreview(
+              { id: current.projectId, title: data.project.title || "AI video", thumbnailUrl: null, sourceVideo: null },
+              submittedPromptRef.current,
+              submittedImagesRef.current
+            );
           } else if (job.status === "FAILED" || job.status === "CANCELLED") {
             await fail(job.error || "Video generation stopped.");
           }
@@ -470,29 +541,36 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   );
 
   const generatingTile = busy && (
-    <div
-      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-2xl border border-ink-600 bg-gradient-to-br from-ink-700 to-ink-950 shadow-card ${
-        aspectRatio === "9:16" ? "aspect-[9/16] max-h-[420px]" : "aspect-video"
-      }`}
-    >
-      <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_30%_20%,rgba(255,104,69,0.18),transparent_60%)]" />
-      <Loader2 className="relative mb-3 h-8 w-8 animate-spin text-coral-400" />
-      <p className="relative text-sm font-semibold text-paper">
-        {progress >= 95 ? "Preparing the editor..." : progress < 5 && provider === "gemini" && enhance ? "Planning the shots…" : "Generating…"}
-      </p>
-      <p className="relative mt-1 text-xs text-paper/70">This usually takes 1–4 minutes</p>
-      <div className="relative mt-4 h-1.5 w-2/3 overflow-hidden rounded-full bg-ink-600">
-        <div className="h-full bg-coral-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+    <div className="relative aspect-video overflow-hidden rounded-2xl border border-ink-600 bg-gradient-to-br from-ink-700 via-ink-800 to-ink-950 shadow-card">
+      <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_30%_20%,rgba(255,104,69,0.14),transparent_60%)]" />
+      <span className="absolute left-4 top-4 text-paper/50">
+        {progress >= 95 ? <Play className="h-5 w-5" /> : <ImageIcon className="h-5 w-5" />}
+      </span>
+      <span className="absolute right-4 top-4 text-lg font-medium tabular-nums text-paper/70">{progress}%</span>
+      <div className="absolute inset-0 flex items-center justify-center">
+        <p className="text-sm font-medium text-paper/55">
+          {progress >= 95 ? "Preparing the preview…" : progress < 5 && provider === "gemini" && enhance ? "Planning the shots…" : "Generating…"}
+        </p>
       </div>
-      <span className="relative mt-2 text-xs text-paper/75">{progress}%</span>
-      <p className="absolute bottom-3 left-3 right-14 truncate text-xs text-paper/75">{prompt}</p>
-      <button
-        type="button"
-        onClick={cancel}
-        className="absolute bottom-2.5 right-2.5 rounded-full border border-ink-600 bg-ink-700 px-3 py-1 text-xs font-medium text-paper hover:border-red-500/40 hover:text-red-600"
-      >
-        Cancel
-      </button>
+      <p className="absolute bottom-4 left-4 right-28 truncate text-sm text-paper/80">{submittedPrompt}</p>
+      <div className="absolute bottom-3 right-3 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setPrompt(submittedPrompt)}
+          title="Reuse prompt"
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-ink-600 bg-ink-700 text-paper hover:border-coral-400 hover:text-coral-500"
+        >
+          <CornerDownLeft className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={cancel}
+          title="Cancel"
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-ink-600 bg-ink-700 text-paper hover:border-red-500/40 hover:text-red-600"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 
@@ -500,7 +578,9 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     <button
       key={p.id}
       type="button"
-      onClick={() => router.push(`/editor/${p.id}`)}
+      onClick={() =>
+        openPreview({ id: p.id, title: p.title, thumbnailUrl: p.thumbnailUrl, sourceVideo: p.sourceVideo })
+      }
       className="group relative aspect-video overflow-hidden rounded-2xl border border-ink-600 bg-ink-950 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-coral-400/50"
     >
       {p.thumbnailUrl ? (
@@ -614,6 +694,27 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   return (
     <div className="fixed inset-0 z-50 flex bg-ink-900 font-sans text-paper">
       <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={pickPhoto} />
+
+      {preview && (
+        <PreviewScreen
+          item={preview.item}
+          prompt={preview.prompt}
+          refImages={preview.refImages}
+          onBack={() => setPreview(null)}
+          onDelete={deleteFromPreview}
+          onOpenEditor={(id) => router.push(`/editor/${id}`)}
+          onReusePrompt={(text) => {
+            setPreview(null);
+            setPrompt(text);
+            setTimeout(() => textareaRef.current?.focus(), 0);
+          }}
+          onNew={() => {
+            setPreview(null);
+            setView("all");
+            setTimeout(() => textareaRef.current?.focus(), 0);
+          }}
+        />
+      )}
 
       {/* Sidebar */}
       <aside
@@ -917,7 +1018,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                 )}
 
                 <p className="px-2 pb-1 pt-3 text-center text-sm text-paper/75">
-                  Generates <span className="underline underline-offset-2">1 clip with sound</span>, then opens it in the editor
+                  Generates <span className="underline underline-offset-2">1 clip with sound</span>, then shows it here
                 </p>
               </div>
             )}
@@ -1001,12 +1102,16 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
               <button
                 type="submit"
                 disabled={!canGenerate}
-                title={busy ? "Generating…" : "Generate"}
+                title={busy ? "A video is being generated. One at a time." : "Generate"}
                 className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
-                  canGenerate ? "bg-coral-400 text-cream shadow-glow hover:bg-coral-300" : "bg-ink-600 text-paper/40"
+                  busy
+                    ? "bg-coral-400 text-cream ring-2 ring-coral-200"
+                    : canGenerate
+                      ? "bg-coral-400 text-cream shadow-glow hover:bg-coral-300"
+                      : "bg-ink-600 text-paper/40"
                 }`}
               >
-                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowRight className="h-5 w-5" />}
+                {busy ? <Info className="h-5 w-5" /> : <ArrowRight className="h-5 w-5" />}
               </button>
             </div>
           </div>
