@@ -24,26 +24,47 @@ const NARRATOR = findVoice(process.env.AI_VIDEO_VOICE) || findVoice("en_f1")!;
 const INSTRUCTION =
   /^(?:create|generate|make|show|use|animate|start|begin|open|design|render|keep|maintain|do not|don't|avoid|end with|during|transition|cut to|scene|shot|camera|style|visual)\b/i;
 
-/** Text the brief says to speak: "VOICEOVER = ..." / "Voiceover: ..." (quoted or not). */
+/** Lines between a "Voiceover" heading and the words: "Bolna hai", "Script", "(calm female voice)". */
+const VO_DIRECTION = /^(?:\(.*\)|\[.*\]|(?:kya )?bolna hai|bolo|bolega|bolegi|script|text|words|lines|spoken|tone\b.*|voice\b.*)\s*:?\s*$/i;
+/** A short line that starts the next part of a brief ("Kaunsi screen lagegi", "Animation prompt", "Scene 2"). */
+const NEXT_SECTION = /^(?:kaunsi|kaun si|screen|time\b|animation|prompt|scene|shot|clip\s*\d|on-?screen|visual|music|style|notes?)\b/i;
+
+/**
+ * Text the brief says to speak. Handles "VOICEOVER = ...", "Voiceover: ..." (quoted or not) and a
+ * heading on its own line with the words below it ("Voiceover\nBolna hai\n"...words...").
+ */
 export function extractVoiceover(brief: string): string | null {
-  const text = brief.replace(/([.!?])(?=[A-Z])/g, "$1 "); // "place.Create" -> "place. Create"
+  const text = brief.replace(/\r/g, "").replace(/([.!?])(?=[A-Z])/g, "$1 "); // "place.Create" -> "place. Create"
   // A brief can have a "VOICEOVER:" section of directions and the words elsewhere ("VOICEOVER=..."):
   // try every label, "=" ones first, and take the first that is followed by words to speak.
-  const labels = [...text.matchAll(/\b(?:voice[\s-]?over|narration|narrator says)\s*(?:script|text)?\s*([:=–-])\s*/gi)];
+  const labels = [
+    ...text.matchAll(/\b(?:voice[\s-]?over|narration|narrator says)[ \t]*(?:script|text)?[ \t]*(?:([:=–-])|(?=\n))\s*/gi),
+  ];
   labels.sort((a, b) => Number(b[1] === "=") - Number(a[1] === "="));
   for (const m of labels) {
     let rest = text.slice((m.index || 0) + m[0].length).trim();
+    // skip direction lines under a heading ("Bolna hai", "(warm, friendly tone)")
+    const lines = rest.split("\n");
+    while (lines.length && (VO_DIRECTION.test(lines[0].trim()) || !lines[0].trim())) lines.shift();
+    rest = lines.join("\n").trim();
     const quoted = /^["“]([^"”]{10,})["”]/.exec(rest);
-    if (quoted) return quoted[1].trim();
-    rest = rest.split(/\n\s*\n/)[0]; // up to the end of that paragraph
+    if (quoted) return quoted[1].replace(/\s+/g, " ").trim();
+    // up to the end of that paragraph, or the next short heading-like line
+    const para: string[] = [];
+    for (const line of rest.split("\n")) {
+      const l = line.trim();
+      if (!l) break;
+      if (para.length && (NEXT_SECTION.test(l) || (l.split(/\s+/).length <= 4 && !/[.!?,]$/.test(l)))) break;
+      para.push(l);
+    }
     const spoken: string[] = [];
-    for (const sentence of rest.match(/[^.!?]+[.!?]*/g) || []) {
+    for (const sentence of para.join(" ").match(/[^.!?]+[.!?]*/g) || []) {
       const s = sentence.trim();
       if (!s) continue;
       if (INSTRUCTION.test(s)) break; // the brief carries on with directions
       spoken.push(s);
     }
-    const out = spoken.join(" ").replace(/\s+/g, " ").trim();
+    const out = spoken.join(" ").replace(/^["“]|["”]$/g, "").replace(/\s+/g, " ").trim();
     if (out.length >= 10) return out;
   }
   return null;
@@ -51,34 +72,72 @@ export function extractVoiceover(brief: string): string | null {
 
 /** Sentences that would make LTX draw fake UI, read text aloud or refer to other clips. */
 const NOT_FOR_LTX =
-  /screenshot|\bscreen\b|interface|\bUI\b|dashboard|\blabels?\b|buttons?|previous clip|next clip|final frame|first frame|starting reference|continuation|^continue\b|restart the scene|new opening|voice[\s-]?over|narrat|dialogue|subtitle|caption|watermark|logo|readable/i;
+  /screenshot|\bscreen\b|interface|\bUI\b|dashboard|\blabels?\b|buttons?|previous clip|next clip|final frame|first frame|starting reference|continuation|^continue\b|restart the scene|new opening|voice[\s-]?over|narrat|dialogue|subtitle|caption|watermark|readable|menu path|bolna hai|kaunsi/i;
 const SECTION_HEADING = /^[A-Z][A-Z &/–-]{3,}:?$/;
 
 /**
- * The visual part of a brief for LTX: drops the voiceover and any sentence about screenshots,
- * UI, other clips or text, and asks for no speech (the narration is added afterwards).
+ * Words the brief uses to keep text off screen ("no text, no logos", "without logos"). They are
+ * taken out of a sentence on their own; the sentence itself (style, scene) is kept.
+ */
+function stripNoTextPhrases(s: string): string {
+  return s
+    .replace(/,?\s*\b(?:no|without(?: any)?)\s+(?:(?:on-?screen|generated|extra|added|any)\s+)?(?:text|words|letters|logos?|watermarks?|captions?|subtitles?|labels?|brand(?:ing|s)?)(?:\s*(?:,|or|and)\s*(?:no\s+)?(?:(?:on-?screen|generated|extra|added|any)\s+)?(?:text|words|letters|logos?|watermarks?|captions?|subtitles?|labels?|brand(?:ing|s)?))*\b/gi, "")
+    .replace(/\(\s*([^()]*?)\s*\)/g, (_, inner: string) => (inner.trim() ? `(${inner.trim()})` : ""))
+    .replace(/\s+([,.;)])/g, "$1")
+    .replace(/,\s*\./g, ".")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/** The brief's own animation prompt ("Animation prompt (Google Flow)\nPrompt\n..."), if it has one. */
+function animationSection(text: string): string | null {
+  const m = /^[ \t]*(?:animation|video|visual|scene)\s+prompt\b[^\n]*\n([\s\S]+)$/im.exec(text);
+  if (!m) return null;
+  const lines = m[1].split("\n");
+  while (lines.length && (/^\s*prompt\s*:?\s*$/i.test(lines[0]) || !lines[0].trim())) lines.shift();
+  const out: string[] = [];
+  for (const line of lines) {
+    const l = line.trim();
+    // stop at the next part of the brief (another clip, a voiceover or screen table)
+    if (/^(?:clip\s*\d|voice[\s-]?over|narration|kaunsi|on-?screen text)\b/i.test(l)) break;
+    out.push(l);
+  }
+  const body = out.join("\n").trim();
+  return body.length >= 40 ? body : null;
+}
+
+/**
+ * The visual part of a brief for LTX. Uses the brief's own animation prompt if it has one;
+ * otherwise drops the voiceover and any sentence about screenshots, UI or other clips. "No text,
+ * no logos" style phrases are removed on their own, so the style and scene sentences stay.
  */
 export function visualPromptForLtx(brief: string, voiceover: string | null): string {
   let text = brief
+    .replace(/\r/g, "")
     .replace(/([.!?])(?=[A-Z])/g, "$1 ")
     // keep style sentences that only point at another clip: "same visual style as the previous clip: flat 2D..."
     .replace(/maintain (?:exactly )?the same (?:visual )?style as the previous clip\s*:?/gi, "Visual style:")
     .replace(/\s+(?:as|from|of) the (?:previous|next|last) clip/gi, "");
-  if (voiceover) text = text.replace(voiceover, " ");
+  if (voiceover) text = text.split(voiceover).join(" ").replace(/["“]\s*["”]/g, " ");
+  const section = animationSection(text);
+  if (section) text = section.replace(/\b(?:of|on|across) the screen\b/gi, (m) => m.replace(/screen/i, "frame"));
   text = text.replace(/\b(?:voice[\s-]?over|narration)\s*[:=–-]\s*/gi, " ");
   const kept: string[] = [];
   for (const para of text.split(/\n\s*\n|\n(?=[A-Z][A-Z &/–-]{3,}:?\n)/)) {
     const lines = para
       .split("\n")
       .map((l) => l.trim())
-      .filter((l) => l && !SECTION_HEADING.test(l));
+      .filter((l) => l && !SECTION_HEADING.test(l) && !/^(?:prompt|animation prompt.*)$/i.test(l));
     const sentences = (lines.join(" ").match(/[^.!?]+[.!?]*/g) || [])
-      .map((s) => s.trim())
-      .filter((s) => s && !NOT_FOR_LTX.test(s) && !/^master continuity prompt/i.test(s));
+      .map((s) => stripNoTextPhrases(s.trim()))
+      // a sentence that is only a list of "no ..." gives LTX nothing to draw
+      .filter((s) => s.length > 2 && !/^[,;\s]*(?:no|avoid|do not|don't)\b[^.]*$/i.test(s.replace(/[.!]$/, "")) || false)
+      .filter((s) => (section ? true : !NOT_FOR_LTX.test(s)) && !/^master continuity prompt/i.test(s));
     if (sentences.length) kept.push(sentences.join(" "));
   }
-  const visual = kept.join("\n\n").trim() || brief;
-  return `${visual}\n\nNo speech, no dialogue, no talking, no on-screen text. Soft, light background music only.`.slice(0, 4000);
+  const visual = kept.join("\n\n").trim() || stripNoTextPhrases(brief);
+  // Say what we want, not what we don't: words like "speech" and "music" make LTX draw singers and talkers.
+  return `${visual}\n\nClean animation without any written words. Quiet ambient sound.`.slice(0, 4000);
 }
 
 async function duration(file: string): Promise<number> {
@@ -126,7 +185,7 @@ export async function mixNarration(video: Buffer, narration: string, workDir: st
   const delayMs = Math.round(lead * 1000);
   const filter =
     `[1:a]atempo=${tempo.toFixed(3)},adelay=${delayMs}|${delayMs},loudnorm=I=-16:TP=-1.5:LRA=11[vo];` +
-    `[0:a]volume=0.12[bg];[bg][vo]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`;
+    `[0:a]volume=0.06[bg];[bg][vo]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`;
   try {
     await execFileAsync(FFMPEG_BIN, [
       "-y", "-loglevel", "error", "-i", input, "-i", narration, "-filter_complex", filter,
@@ -154,29 +213,80 @@ const SCREEN_WORDS = /screenshot|screen recording|\bscreen\b|dashboard|interface
 const NUM = String.raw`(\d+(?:\.\d+)?)`;
 const SEC = String.raw`\s*(?:s\b|sec\b|secs\b|seconds?\b)`;
 
+const STOP = new Set("the and with from that this when your have into than then them they will what which straight same ready also just only each about over under".split(" "));
+const words = (s: string) => (s.toLowerCase().match(/[a-z]{4,}/g) || []).filter((w) => !STOP.has(w));
+const toSec = (mm: string, ss: string) => parseInt(mm, 10) * 60 + parseInt(ss, 10);
+
+/**
+ * When a screen covers the whole clip but the brief also asks for an animation, put the screen
+ * on while the voiceover talks about what that screen shows (the sentence sharing the most words
+ * with its description) and leave the rest of the clip to the animation.
+ */
+function alignToVoiceover(window: ScreenTime, seconds: number, voiceover: string, describe: string): ScreenTime {
+  let sentences = voiceover.match(/[^.!?]+[.!?]*/g)?.map((x) => x.trim()).filter(Boolean) || [];
+  // one long sentence: split it into its clauses ("..., and managers see ...")
+  if (sentences.length < 2) sentences = voiceover.split(/(?<=[,;])\s+(?=(?:and|so|then|while|but|or)\b)|;\s+/i).map((x) => x.trim()).filter(Boolean);
+  // still one piece: the animation opens the clip and the screen takes the rest
+  if (sentences.length < 2) return { ...window, start: +(seconds * 0.4).toFixed(2), end: seconds };
+  const key = new Set(words(describe));
+  const counts = sentences.map((x) => x.split(/\s+/).length);
+  const total = counts.reduce((a, b) => a + b, 0);
+  let best = -1, bestScore = 0;
+  sentences.forEach((x, i) => {
+    const w = words(x);
+    const hits = w.filter((t) => key.has(t)).length;
+    const score = hits + hits / Math.max(1, w.length);
+    if (score > bestScore) (bestScore = score), (best = i);
+  });
+  if (best < 0) return { ...window, start: +(seconds * 0.4).toFixed(2), end: seconds };
+  const lead = 0.3, room = Math.max(1, seconds - lead - 0.2);
+  const before = counts.slice(0, best).reduce((a, b) => a + b, 0);
+  const start = best === 0 ? 0 : lead + (before / total) * room;
+  const end = best === sentences.length - 1 ? seconds : lead + ((before + counts[best]) / total) * room + 0.4;
+  return end - start >= 2 ? { ...window, start: +start.toFixed(2), end: +Math.min(seconds, end).toFixed(2) } : window;
+}
+
 /**
  * When the brief wants the screenshots on screen, read from its own words (used when the AI
  * planner does not run). Looks only at sentences or timecoded lines that talk about a screen:
  * "[5-10s] show the dashboard", "from 3 to 7 seconds", "during the final 5 seconds",
- * "for the first 4 seconds", "after 6 seconds". Returns nothing if the brief gives no timing.
+ * "for the first 4 seconds", "after 6 seconds". Times like "0:30–0:45" in a brief headed
+ * "Clip 3 (0:30 – 0:45)" are times in the whole video, so they are counted from the clip's start.
+ * Returns nothing if the brief gives no timing.
  */
-export function screenTimesFromBrief(brief: string, seconds: number): ScreenTime[] | undefined {
-  const text = brief.replace(/([.!?])(?=[A-Z])/g, "$1 ");
+export function screenTimesFromBrief(brief: string, seconds: number, voiceover?: string | null): ScreenTime[] | undefined {
+  const text = brief.replace(/\r/g, "").replace(/([.!?])(?=[A-Z])/g, "$1 ");
   const out: ScreenTime[] = [];
   const clamp = (a: number, b: number) => {
     const start = Math.max(0, Math.min(a, seconds));
     const end = Math.max(0, Math.min(b, seconds));
     if (end - start >= 0.8) out.push({ start, end });
+    return end - start >= 0.8;
   };
+  // "Clip 3 (0:30 – 0:45)": the clip's place in the whole video
+  const clip = /\bclip\s*\d+\s*\(\s*(\d{1,2}):(\d{2})\s*[-–—to]+\s*(\d{1,2}):(\d{2})\s*\)/i.exec(text);
+  const offset = clip ? toSec(clip[1], clip[2]) : 0;
+  const hasScreenTable = /kaunsi screen|which screen|screen par|screens?\s*(?:to show|table)|menu path/i.test(text);
+  let tableLine = "";
   // Timecoded lines first ("[5-10s] ...", "5–10 s: ...", "0:05-0:10 ...")
   for (const line of text.split("\n")) {
+    if (clip && line.includes(clip[0])) continue; // the clip heading itself
+    const mmss = /^\s*\[?\s*(\d{1,2}):(\d{2})\s*[-–—]+\s*(\d{1,2}):(\d{2})\s*\]?/.exec(line);
+    if (mmss && (SCREEN_WORDS.test(line) || hasScreenTable)) {
+      if (clamp(toSec(mmss[1], mmss[2]) - offset, toSec(mmss[3], mmss[4]) - offset)) tableLine ||= line.slice(mmss[0].length);
+      continue;
+    }
     if (!SCREEN_WORDS.test(line)) continue;
-    const tc =
-      new RegExp(String.raw`^\s*\[?\s*${NUM}\s*(?:s|sec)?\s*[-–to]+\s*${NUM}\s*(?:s|sec|seconds)?\s*\]?\s*[:.)\]-]?`, "i").exec(line) ||
-      /^\s*\[?\s*0?:?(\d{1,2})\s*[-–]\s*0?:?(\d{1,2})\s*\]?/.exec(line);
+    const tc = new RegExp(String.raw`^\s*\[?\s*${NUM}\s*(?:s|sec)?\s*[-–to]+\s*${NUM}\s*(?:s|sec|seconds)?\s*\]?\s*[:.)\]-]?`, "i").exec(line);
     if (tc) clamp(parseFloat(tc[1]), parseFloat(tc[2]));
   }
-  if (out.length) return out;
+  if (out.length) {
+    // One screen for the whole clip, plus an animation to show: share the clip by the script
+    const wantsAnimation = /\banimation\b|\bscene\s*:/i.test(text);
+    if (out.length === 1 && voiceover && wantsAnimation && out[0].end - out[0].start >= seconds * 0.8)
+      out[0] = alignToVoiceover(out[0], seconds, voiceover, tableLine + " " + text.match(/on-?screen text\s*:([^\n]*)/i)?.[1]);
+    return out;
+  }
   // Otherwise timing phrases inside sentences about the screen
   for (const raw of text.match(/[^.!?\n]+[.!?]?/g) || []) {
     if (!SCREEN_WORDS.test(raw)) continue;

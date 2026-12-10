@@ -211,7 +211,9 @@ async function runGpuGeneration(jobId: string, projectId: string, options: VeoOp
   const brief = options.prompt;
   let voiceover: string | null = null;
   let planned = false;
-  if (options.enhance !== false && apiKey) {
+  // Always read and plan the brief first (like Flow), whatever the Enhance toggle says
+  if (!apiKey) console.warn(`[AI VIDEO ${jobId}] GEMINI_API_KEY is not set: the brief is not planned by AI, only cleaned by rules`);
+  if (apiKey) {
     await prisma.job.update({ where: { id: jobId }, data: { progress: 1 } }).catch(() => {});
     const plan = await planGpuPrompt(apiKey, options, signal);
     if (signal.aborted) throw new CancelledError();
@@ -233,7 +235,7 @@ async function runGpuGeneration(jobId: string, projectId: string, options: VeoOp
   }
   // Screenshots go in where the script talks about them (not always at the end)
   if (!options.screenTimes && (options.images || []).some((i) => i.role === "screen")) {
-    options = { ...options, screenTimes: screenTimesFromBrief(brief, options.durationSeconds) };
+    options = { ...options, screenTimes: screenTimesFromBrief(brief, options.durationSeconds, voiceover) };
   }
   if (options.screenTimes) console.log(`[AI VIDEO ${jobId}] screenshots at: ${JSON.stringify(options.screenTimes)}`);
   if (voiceover) console.log(`[AI VIDEO ${jobId}] narration: ${voiceover}`);
@@ -452,7 +454,9 @@ Write the LTX prompt:
 - Do not describe software screens, UI, text, logos, subtitles or captions. ${
     screens ? "During the screenshot windows, describe the scene calmly holding still (it will be covered by the real screen) so the cuts in and out look smooth." : ""
   }
-- Audio: the narration is recorded separately by a real voice, so the prompt must contain NO speech, dialogue or voiceover text; end it with "No speech, no dialogue. Soft background music only."
+- If the brief has its own animation / scene prompt, build on it: keep its style and scene, drop only "no text, no logos" phrases.
+- Times like "0:30–0:45" in a brief headed "Clip 3 (0:30 – 0:45)" are times in the whole video: this clip runs 0 to ${o.durationSeconds} seconds, so subtract the clip's start time. If one screen is listed for the whole clip and the brief also asks for an animation, show the screen while the voiceover describes what is on it and the animation for the rest.
+- Audio: the narration is recorded separately by a real voice, so the prompt must contain no speech, dialogue, voiceover text, singing, microphones or people talking to camera, and must not mention speech or music at all (LTX draws whatever words it reads); end it with "Clean animation without any written words. Quiet ambient sound."
 - Put the exact words to be spoken (the voiceover / narration, copied word for word, without any directions) in "voiceover", or null if the brief has none.
 - Under 1800 characters.
 
