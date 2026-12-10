@@ -45,8 +45,11 @@ export interface VeoOptions {
    * exactly) or "screen" (an app or website screenshot to show exactly as it is). The model allows 10 s at most per call with two or more images.
    */
   images?: VeoImage[];
-  /** Gemini only: rewrite the prompt into a clean shot plan before generating (like Google Flow). Default true. */
+  /** Rewrite the prompt into a clean shot plan before generating (like Google Flow). Default true.
+   *  On the GPU this needs GEMINI_API_KEY (a cheap text call); without it the prompt is sent as it is. */
   enhance?: boolean;
+  /** GPU only: second from which screenshots fill the screen (set by the GPU prompt planner). */
+  screenFrom?: number;
 }
 
 export const IMAGE_ROLES = ["start", "end", "ref", "screen"] as const;
@@ -201,6 +204,15 @@ async function runGeneration(jobId: string, projectId: string, options: VeoOptio
 
 /** The whole video on our own GPU (the worker makes long clips and handles images itself). */
 async function runGpuGeneration(jobId: string, projectId: string, options: VeoOptions, signal: AbortSignal) {
+  // Like Google Flow: plan the clip first. LTX cannot draw real screens, so the planner writes the
+  // animation and says when the real screenshots take over (the worker puts them in afterwards).
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (options.enhance !== false && apiKey) {
+    await prisma.job.update({ where: { id: jobId }, data: { progress: 1 } }).catch(() => {});
+    const plan = await planGpuPrompt(apiKey, options, signal);
+    if (signal.aborted) throw new CancelledError();
+    if (plan) options = { ...options, prompt: plan.prompt, negativePrompt: undefined, screenFrom: plan.screenFrom };
+  }
   const startedAt = Date.now();
   console.log(`[AI VIDEO ${jobId}] generating on the GPU (${options.durationSeconds}s ${options.resolution} ${options.aspectRatio}, ${options.images?.length || 0} image(s))`);
   let last = 0;
@@ -381,6 +393,68 @@ async function enhancePrompt(apiKey: string, prompt: string, options: VeoOptions
     if (err instanceof CancelledError) throw err;
     console.warn("[AI VIDEO] prompt enhancer failed, using the original prompt:", err?.message || err);
     return prompt;
+  }
+}
+
+const GPU_PLANNER_INSTRUCTIONS = (o: VeoOptions) => {
+  const screens = (o.images || []).filter((i) => i.role === "screen").length;
+  return `You are the prompt planner of an AI video tool, like the one inside Google Flow.
+The video model is LTX (open source). It makes one continuous ${o.durationSeconds}-second, ${o.aspectRatio} clip with sound from a text prompt. It cannot draw readable text, logos or software screens.
+${
+  screens
+    ? `The user attached ${screens} SCREENSHOT(s) of software. They are NOT given to LTX: the tool puts the real screenshot(s) full screen into the finished video automatically, from second "screenFrom" to the end, with a smooth cross-fade. Choose screenFrom from the brief (for example "during the final 5 seconds" of a 15-second clip means 10). If the brief does not say, use the last third of the clip.`
+    : "No screenshots are attached; set screenFrom to null."
+}
+Other attached images (first frame, last frame, references) are given to LTX as guides; they are introduced by a line saying what each is for.
+
+Write the LTX prompt:
+- One flowing paragraph in present tense, visual style first (for example "Flat 2D vector animation, clean white background, soft pastel colours..."), then the action in time order with concrete motion and camera.
+- Keep the user's style, characters and story. Keep one consistent character design.
+- Resolve contradictions using what is actually attached: if the brief talks about a previous clip or a final frame that is not attached, drop it and make the clip self-contained.
+- Do not describe software screens, UI, text, logos, subtitles or captions. ${
+    screens ? "For the seconds after screenFrom, describe the last scene calmly settling (it will be covered by the real screen)." : ""
+  }
+- Audio: copy any voiceover word for word in double quotes and describe the narrator voice and tone; otherwise describe soft background music.
+- Under 1800 characters.
+
+Answer with JSON only, no markdown: {"prompt": "...", "screenFrom": <number or null>}
+
+USER BRIEF:
+`;
+};
+
+/** GPU prompt planner: returns the LTX prompt and when the screenshots start, or null to send the prompt as it is. */
+async function planGpuPrompt(apiKey: string, options: VeoOptions, signal: AbortSignal) {
+  const brief = options.negativePrompt ? `${options.prompt}\n\nAvoid: ${options.negativePrompt}` : options.prompt;
+  try {
+    const body = JSON.stringify({
+      model: PROMPT_MODEL,
+      input: [...buildImageParts(options), { type: "text", text: GPU_PLANNER_INSTRUCTIONS(options) + brief }],
+    });
+    const { status, text } = await postJson(INTERACTIONS_URL, apiKey, body, signal);
+    let data: any = {};
+    try {
+      data = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    const answer = findLastText(data).trim();
+    const json = answer.slice(answer.indexOf("{"), answer.lastIndexOf("}") + 1);
+    const plan = JSON.parse(json || "{}");
+    const prompt = String(plan.prompt || "").trim();
+    if (status < 200 || status >= 300 || prompt.length < 20) {
+      console.warn(`[AI VIDEO] GPU prompt planner skipped (HTTP ${status}): ${apiError(data, "no plan returned")}`);
+      return null;
+    }
+    const from = Number(plan.screenFrom);
+    const screenFrom =
+      Number.isFinite(from) && from >= 0 && from < options.durationSeconds - 1 ? Math.round(from * 10) / 10 : undefined;
+    console.log(`[AI VIDEO] GPU plan with ${PROMPT_MODEL} (screens from ${screenFrom ?? "auto"}s):\n${prompt}`);
+    return { prompt: prompt.slice(0, 4000), screenFrom };
+  } catch (err: any) {
+    if (err instanceof CancelledError) throw err;
+    console.warn("[AI VIDEO] GPU prompt planner failed, using the original prompt:", err?.message || err);
+    return null;
   }
 }
 

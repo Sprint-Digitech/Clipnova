@@ -438,7 +438,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           resolution: hd ? "1080p" : "720p",
           images: images.length ? images.map((i) => i.src) : undefined,
           imageRoles: images.length ? images.map((i) => i.role) : undefined,
-          enhance: provider === "gemini" && enhance,
+          enhance,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -549,7 +549,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
       <span className="absolute right-4 top-4 text-lg font-medium tabular-nums text-paper/70">{progress}%</span>
       <div className="absolute inset-0 flex items-center justify-center">
         <p className="text-sm font-medium text-paper/55">
-          {progress >= 95 ? "Preparing the preview…" : progress < 5 && provider === "gemini" && enhance ? "Planning the shots…" : "Generating…"}
+          {progress >= 95 ? "Preparing the preview…" : progress < 5 && enhance ? "Planning the shots…" : "Generating…"}
         </p>
       </div>
       <p className="absolute bottom-4 left-4 right-28 truncate text-sm text-paper/80">{submittedPrompt}</p>
@@ -999,7 +999,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                   />
                 </div>
 
-                {provider === "gemini" && (
+                {(provider === "gemini" || providers.gemini) && (
                 <button
                   type="button"
                   disabled={busy}

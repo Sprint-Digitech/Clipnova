@@ -164,6 +164,8 @@ class JobIn(BaseModel):
     resolution: str = "720p"
     images: list[ImageIn] = []
     seed: int | None = None
+    # Second from which screenshots fill the screen ("full" mode); set by the app's prompt planner.
+    screenFrom: float | None = Field(default=None, ge=0)
 
 
 class Job:
@@ -269,6 +271,21 @@ def has_green_screen(prompt: str) -> bool:
     return bool(re.search(r"chroma|green ?screen|green-screen|solid (?:pure |bright )*green", prompt, re.I))
 
 
+def wants_presenter(prompt: str) -> bool:
+    """A presenter beside the screen (panel mode); otherwise screenshots take over the end ("full" mode)."""
+    return bool(re.search(r"\bpresenter|\bspokes(?:person|man|woman)|\bnews ?anchor|\bhost\b", prompt, re.I))
+
+
+def screen_start(spec: JobIn, total: float) -> float:
+    """When screenshots take over in full mode: the planner's choice, else "final/last N seconds"
+    in the prompt, else the last third of the clip."""
+    start = spec.screenFrom
+    if start is None:
+        m = re.search(r"(?:final|last)\s+(\d+(?:\.\d+)?)\s*(?:s\b|sec|second)", spec.prompt, re.I)
+        start = total - float(m.group(1)) if m else total * 2 / 3
+    return min(max(0.5, start), max(0.5, total - 1.5))
+
+
 def tidy_prompt(prompt: str) -> str:
     """Drop repeated paragraphs (pasted master blocks are often in twice) and extra blank lines."""
     seen: set[str] = set()
@@ -283,7 +300,7 @@ def tidy_prompt(prompt: str) -> str:
 
 def final_prompt(spec: JobIn) -> str:
     prompt = tidy_prompt(spec.prompt)
-    if any(i.role == "screen" for i in spec.images) and not has_green_screen(prompt):
+    if any(i.role == "screen" for i in spec.images) and not has_green_screen(prompt) and wants_presenter(prompt):
         if len(prompt) + len(PANEL_HINT) <= PROMPT_LIMIT:
             prompt += PANEL_HINT
     if len(prompt) + len(VOICE_HINT) <= PROMPT_LIMIT:
@@ -295,8 +312,11 @@ def final_prompt(spec: JobIn) -> str:
 # Screenshots are put into the finished video here, because the model cannot draw real UI.
 #  - "green" mode: the prompt asked for chroma-green device screens. Every frame's green area
 #    is found and the screenshot is keyed into it (follows the camera, hands in front stay).
-#  - "panel" mode: no green found. The screenshots appear on a sharp wall display on the left,
-#    one after another, while the presenter stays visible on the right.
+#  - "panel" mode: no green found and the prompt has a presenter. The screenshots appear on a sharp
+#    wall display on the left, one after another, while the presenter stays visible on the right.
+#  - "full" mode: no green and no presenter (explainers, animations). The animation plays, then the
+#    real screenshots cross-fade in full screen for the end of the clip (like Google Flow), with a
+#    slow push-in; several screenshots share that time.
 def _probe(path: Path) -> tuple[int, int, float]:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
@@ -389,6 +409,22 @@ def _panel_layers(shots: list, w: int, h: int):
     return layers, rect
 
 
+def _full_layers(shots: list, w: int, h: int) -> list:
+    """Each screenshot fitted to the whole frame, as a PIL image (for the push-in)."""
+    from PIL import Image
+
+    return [Image.fromarray(_fit(img, w, h)) for img in shots]
+
+
+def _pushed(img, w: int, h: int, zoom: float) -> np.ndarray:
+    """Centre crop of `img` zoomed by `zoom`, back at w x h."""
+    from PIL import Image
+
+    cw, ch = w / zoom, h / zoom
+    x0, y0 = (w - cw) / 2, (h - ch) / 2
+    return np.asarray(img.resize((w, h), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))).astype(np.float32)
+
+
 def _composite(job: Job, shots: list, w: int, h: int, total: float, writer) -> str:
     """Stream composited frames to `writer`; returns the mode used."""
     from scipy import ndimage
@@ -397,7 +433,29 @@ def _composite(job: Job, shots: list, w: int, h: int, total: float, writer) -> s
     # Decide the mode on a quick low-res pass (2 frames a second).
     sw, sh = 320, (320 * h // w) // 2 * 2
     samples = [_green_box(f, 0.012) is not None for f in _read_frames(job.video, sw, sh, f"fps=2,scale={sw}:{sh}")]
-    mode = "green" if samples and sum(samples) >= max(1, 0.15 * len(samples)) else "panel"
+    mode = "green" if samples and sum(samples) >= max(1, 0.15 * len(samples)) else (
+        "panel" if wants_presenter(job.spec.prompt) else "full")
+
+    if mode == "full":
+        fulls = _full_layers(shots, w, h)
+        start, fade, xf, push = screen_start(job.spec, total), 0.6, 0.4, 0.05
+        span = max(0.5, (total - start) / n)
+        for i, frame in enumerate(_read_frames(job.video, w, h)):
+            t = i / FPS
+            if t < start:
+                writer.write(frame.tobytes())
+                continue
+            k = min(n - 1, int((t - start) / span))
+            into = (t - start) - k * span
+            shot = _pushed(fulls[k], w, h, 1 + push * min(1.0, into / span))
+            if k > 0 and into < xf:  # cross-fade from the previous screenshot
+                prev = _pushed(fulls[k - 1], w, h, 1 + push)
+                c = into / xf
+                shot = prev * (1 - c) + shot * c
+            a = min(1.0, (t - start) / fade)
+            out = frame.astype(np.float32) * (1 - a) + shot * a
+            writer.write(np.clip(out, 0, 255).astype(np.uint8).tobytes())
+        return mode
 
     if mode == "panel":
         layers, (x0, y0, x1, y1) = _panel_layers(shots, w, h)
