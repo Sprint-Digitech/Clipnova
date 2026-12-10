@@ -3,9 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PreviewScreen, { PreviewItem } from "@/components/ai-studio/PreviewScreen";
+import MediaMenu, { MediaAction } from "@/components/ai-studio/MediaMenu";
 import {
   AlertCircle,
+  ChevronDown,
   CornerDownLeft,
+  Heart,
+  MoreVertical,
   ArrowRight,
   Ban,
   Clapperboard,
@@ -53,6 +57,9 @@ interface MediaProject {
 type View = "all" | "images" | "videos" | "characters" | "scenes" | "uploads" | "library" | "tools" | "trash";
 
 const DURATIONS = [4, 6, 8, 10, 15, 30]; // 30 s is made in parts, joined on the server
+const MODEL_NAME = { gemini: "Omni 1.2 Flash", gpu: "LTX-2.5 (free GPU)" } as const;
+/** Gemini Omni 1.2 Flash, US$ per second of video (720p is Google's price; 360p/1080p as reported). */
+const COST_PER_SEC = { "360p": 0.023, "720p": 0.07, "1080p": 0.104 } as const;
 const MAX_IMAGES = 6; // the video model accepts up to 6 images
 const MAX_PHOTO_EDGE = 1920; // px; larger photos are scaled down before upload
 
@@ -175,7 +182,8 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const [negativePrompt, setNegativePrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9">("9:16");
   const [duration, setDuration] = useState(8);
-  const [hd, setHd] = useState(false);
+  const [resolution, setResolution] = useState<"360p" | "720p" | "1080p">("720p");
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   // Like Google Flow: "Frames" = the photo the video starts on, "Ingredients" = reference photos
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -209,6 +217,22 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const [submittedPrompt, setSubmittedPrompt] = useState("");
   const submittedPromptRef = useRef("");
   const submittedImagesRef = useRef<string[]>([]);
+  // Flow-style tile actions: favourites (kept in this browser), the ⋮ menu and a short toast
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [tileMenu, setTileMenu] = useState<{ project: MediaProject; x: number; y: number } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setFavorites(JSON.parse(localStorage.getItem("aiStudioFavorites") || "[]"));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
   const [preview, setPreview] = useState<{ item: PreviewItem; prompt: string | null; refImages: string[] } | null>(null);
 
   useEffect(() => {
@@ -280,6 +304,114 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     }
   }
 
+  function toggleFavorite(id: string) {
+    setFavorites((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      localStorage.setItem("aiStudioFavorites", JSON.stringify(next));
+      return next;
+    });
+  }
+
+  /** The prompt a clip was made from (saved on its generation job). */
+  async function promptOf(id: string): Promise<string | null> {
+    try {
+      const r = await fetch(`/api/projects/${id}`);
+      if (!r.ok) return null;
+      const { project } = await r.json();
+      const job = (project.jobs || []).find((j: any) => j.type === "VIDEO_GENERATION");
+      return job?.payload ? JSON.parse(job.payload).prompt || null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function reusePromptOf(p: MediaProject) {
+    const text = await promptOf(p.id);
+    if (!text) {
+      setToast("No prompt is saved for this video");
+      return;
+    }
+    setPrompt(text);
+    setTimeout(() => textareaRef.current?.focus(), 0);
+  }
+
+  function saveFile(url: string, name: string) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function onTileAction(p: MediaProject, action: MediaAction) {
+    const link = p.sourceVideo ? new URL(p.sourceVideo, window.location.origin).toString() : "";
+    switch (action) {
+      case "favorite":
+        return toggleFavorite(p.id);
+      case "reuse":
+        return reusePromptOf(p);
+      case "addToPrompt": {
+        // Like Flow: the clip's frame becomes an ingredient (reference image) of the next prompt
+        if (!p.thumbnailUrl) return;
+        if (images.length >= MAX_IMAGES) return setError(`Up to ${MAX_IMAGES} images. Remove one to add another.`);
+        try {
+          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error("load"));
+            el.src = p.thumbnailUrl!;
+          });
+          const src = toJpeg(img, img.naturalWidth, img.naturalHeight);
+          setImages((prev) => [...prev, { src, role: "ref" as ImageRole }].slice(0, MAX_IMAGES));
+          setToast("Added to prompt");
+        } catch {
+          setError("Could not add this video's frame to the prompt.");
+        }
+        return;
+      }
+      case "downloadVideo":
+        return p.sourceVideo && saveFile(p.sourceVideo, `${p.title || "ai-video"}.mp4`);
+      case "downloadFrame":
+        return p.thumbnailUrl && saveFile(p.thumbnailUrl, `${p.title || "ai-video"}.jpg`);
+      case "copy":
+        try {
+          await navigator.clipboard.writeText(link);
+          setToast("Link copied");
+        } catch {
+          setError("Could not copy the link.");
+        }
+        return;
+      case "share":
+        try {
+          if (navigator.share) await navigator.share({ title: p.title, url: link });
+          else {
+            await navigator.clipboard.writeText(link);
+            setToast("Link copied");
+          }
+        } catch {
+          /* share sheet dismissed */
+        }
+        return;
+      case "rename": {
+        const title = window.prompt("Rename video", p.title)?.trim();
+        if (!title || title === p.title) return;
+        const r = await fetch(`/api/projects/${p.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title }),
+        }).catch(() => null);
+        if (!r || !r.ok) return setError("Could not rename this video.");
+        setMedia((prev) => prev.map((m) => (m.id === p.id ? { ...m, title } : m)));
+        onGeneratedRef.current?.();
+        return;
+      }
+      case "trash":
+        if (!confirm("Delete this video? This cannot be undone.")) return;
+        return deleteFromPreview(p.id);
+    }
+  }
+
   async function deleteFromPreview(id: string) {
     const res = await fetch(`/api/projects/${id}`, { method: "DELETE" }).catch(() => null);
     if (!res || !res.ok) {
@@ -295,10 +427,14 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) setSettingsOpen(false);
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+        setModelMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (tileMenu) return; // the ⋮ menu closes itself
       if (settingsOpen) setSettingsOpen(false);
       else if (preview) setPreview(null);
       else if (!busy) onClose();
@@ -309,7 +445,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, settingsOpen, busy, onClose, preview]);
+  }, [open, settingsOpen, busy, onClose, preview, tileMenu]);
 
   // Grow the prompt box with its text, like the expanded composer
   useEffect(() => {
@@ -435,7 +571,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           negativePrompt,
           aspectRatio,
           durationSeconds: duration,
-          resolution: hd ? "1080p" : "720p",
+          resolution: provider === "gpu" && resolution === "360p" ? "720p" : resolution,
           images: images.length ? images.map((i) => i.src) : undefined,
           imageRoles: images.length ? images.map((i) => i.role) : undefined,
           enhance,
@@ -491,6 +627,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
 
   const hasPhotos = images.length > 0;
   const expanded = hasPhotos || prompt.length > 80 || prompt.includes("\n");
+  const shownResolution = provider === "gpu" && resolution === "360p" ? "720p" : resolution;
   const canGenerate = !busy && enabled !== false && prompt.trim().length >= 5;
   const durationIndex = Math.max(0, DURATIONS.indexOf(duration));
   const generatingProject = jobRef.current?.projectId;
@@ -574,33 +711,70 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     </div>
   );
 
-  const mediaTile = (p: MediaProject) => (
-    <button
-      key={p.id}
-      type="button"
-      onClick={() =>
-        openPreview({ id: p.id, title: p.title, thumbnailUrl: p.thumbnailUrl, sourceVideo: p.sourceVideo })
-      }
-      className="group relative aspect-video overflow-hidden rounded-2xl border border-ink-600 bg-ink-950 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-coral-400/50"
-    >
-      {p.thumbnailUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={p.thumbnailUrl} alt={p.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
-      ) : p.sourceVideo ? (
-        <video src={p.sourceVideo} muted preload="metadata" className="h-full w-full object-cover" />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center">
-          <Film className="h-8 w-8 text-paper/30" />
+  const mediaTile = (p: MediaProject) => {
+    const fav = favorites.includes(p.id);
+    const toolBtn =
+      "flex h-9 w-9 items-center justify-center rounded-xl text-paper transition-colors hover:bg-ink-600/70 hover:text-coral-500";
+    return (
+      <div
+        key={p.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => openPreview({ id: p.id, title: p.title, thumbnailUrl: p.thumbnailUrl, sourceVideo: p.sourceVideo })}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") openPreview({ id: p.id, title: p.title, thumbnailUrl: p.thumbnailUrl, sourceVideo: p.sourceVideo });
+        }}
+        className="group relative aspect-video cursor-pointer overflow-hidden rounded-2xl border border-ink-600 bg-ink-950 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-coral-400/50"
+      >
+        {p.thumbnailUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={p.thumbnailUrl} alt={p.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+        ) : p.sourceVideo ? (
+          <video src={p.sourceVideo} muted preload="metadata" className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            <Film className="h-8 w-8 text-paper/30" />
+          </div>
+        )}
+        <span className="absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full bg-cream text-coral-500 shadow">
+          <Play className="h-3.5 w-3.5 fill-current" />
+        </span>
+
+        {/* Flow-style hover tools: favourite, reuse prompt, more */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute right-3 top-3 flex items-center gap-0.5 rounded-2xl bg-cream/95 p-1 shadow-card transition-opacity ${
+            tileMenu?.project.id === p.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+          }`}
+        >
+          <button type="button" title={fav ? "Unfavorite" : "Favorite"} onClick={() => toggleFavorite(p.id)} className={toolBtn}>
+            <Heart className={`h-5 w-5 ${fav ? "fill-coral-500 text-coral-500" : ""}`} />
+          </button>
+          <button type="button" title="Reuse prompt" onClick={() => reusePromptOf(p)} className={toolBtn}>
+            <CornerDownLeft className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            title="More"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setTileMenu(tileMenu?.project.id === p.id ? null : { project: p, x: r.right, y: r.bottom });
+            }}
+            className={toolBtn}
+          >
+            <MoreVertical className="h-5 w-5" />
+          </button>
         </div>
-      )}
-      <span className="absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full bg-cream text-coral-500 shadow">
-        <Play className="h-3.5 w-3.5 fill-current" />
-      </span>
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2.5 pt-8 opacity-0 transition-opacity group-hover:opacity-100">
-        <p className="truncate text-sm font-medium text-cream">{p.title}</p>
+
+        {fav && (
+          <Heart className="absolute bottom-3 right-3 h-5 w-5 fill-coral-500 text-coral-500 drop-shadow group-hover:opacity-0" />
+        )}
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2.5 pt-8 opacity-0 transition-opacity group-hover:opacity-100">
+          <p className="truncate text-sm font-medium text-cream">{p.title}</p>
+        </div>
       </div>
-    </button>
-  );
+    );
+  };
 
   const photoCard = (src: string, label: string, remove: () => void) => (
     <div key={label} className="group relative aspect-square overflow-hidden rounded-2xl border border-ink-600 shadow-card">
@@ -694,6 +868,22 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   return (
     <div className="fixed inset-0 z-50 flex bg-ink-900 font-sans text-paper">
       <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={pickPhoto} />
+
+      {tileMenu && (
+        <MediaMenu
+          anchor={{ x: tileMenu.x, y: tileMenu.y }}
+          favorite={favorites.includes(tileMenu.project.id)}
+          hasVideo={Boolean(tileMenu.project.sourceVideo)}
+          hasFrame={Boolean(tileMenu.project.thumbnailUrl)}
+          onAction={(a) => void onTileAction(tileMenu.project, a)}
+          onClose={() => setTileMenu(null)}
+        />
+      )}
+      {toast && (
+        <div className="fixed bottom-32 left-1/2 z-[60] -translate-x-1/2 rounded-full bg-paper px-4 py-2 text-sm font-medium text-cream shadow-card">
+          {toast}
+        </div>
+      )}
 
       {preview && (
         <PreviewScreen
@@ -858,8 +1048,8 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           >
             {/* Settings popover */}
             {settingsOpen && (
-              <div className="absolute bottom-[calc(100%-8px)] right-24 z-20 w-[370px] max-w-[calc(100vw-2rem)] rounded-[24px] border border-ink-600 bg-ink-800 p-2.5 shadow-card">
-                <div className="grid grid-cols-2 gap-1.5">
+              <div className="absolute bottom-[64px] right-[68px] z-20 max-h-[calc(100vh-150px)] w-[360px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-[22px] border border-ink-600 bg-ink-800 p-2 shadow-card">
+                <div className="grid grid-cols-2 gap-1">
                   <button type="button" disabled title="Image generation is coming soon" className={`${seg(false)} cursor-not-allowed opacity-60`}>
                     <ImageIcon className="h-4 w-4" /> Image
                   </button>
@@ -886,14 +1076,14 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                   </button>
                 </div>
 
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-2xl bg-ink-900 p-1">
+                <div className="mt-1 grid grid-cols-2 gap-1 rounded-2xl bg-ink-900 p-1">
                   {(["16:9", "9:16"] as const).map((r) => (
                     <button
                       key={r}
                       type="button"
                       disabled={busy}
                       onClick={() => setAspectRatio(r)}
-                      className={`flex flex-col items-center gap-1 rounded-xl py-2 text-sm font-medium transition-colors ${
+                      className={`flex flex-col items-center gap-0.5 rounded-xl py-2 text-sm font-medium transition-colors ${
                         aspectRatio === r ? "bg-coral-400 text-cream" : "text-paper hover:bg-ink-600/60"
                       }`}
                     >
@@ -903,54 +1093,64 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                   ))}
                 </div>
 
-                {providers.gpu && providers.gemini ? (
-                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-2xl bg-ink-900 p-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setProvider("gpu")}
-                      title="Made on our own GPU server: free"
-                      className={seg(provider === "gpu")}
-                    >
-                      Free GPU (LTX-2.5)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setProvider("gemini")}
-                      title="Made by Google Gemini Omni: paid per clip"
-                      className={seg(provider === "gemini")}
-                    >
-                      Gemini Omni (paid)
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-1.5 flex items-center justify-between rounded-2xl border border-ink-600 bg-ink-700 px-4 py-3 text-sm font-medium">
-                    <span>{providers.gemini ? "Gemini Omni (paid)" : "Free GPU (LTX-2.5)"}</span>
-                  </div>
-                )}
-
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                {/* Model */}
+                <div className="relative mt-1 border-t border-ink-600 pt-1">
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={() => setHd(false)}
-                    className={`rounded-2xl py-2.5 text-sm font-medium ${!hd ? "bg-coral-400 text-cream" : "bg-ink-900 text-paper hover:bg-ink-600/60"}`}
+                    disabled={busy || !(providers.gpu && providers.gemini)}
+                    onClick={() => setModelMenuOpen((v) => !v)}
+                    className="flex w-full items-center justify-between rounded-2xl bg-ink-700 px-4 py-3 text-sm font-semibold disabled:cursor-default"
                   >
-                    720p
+                    <span>{MODEL_NAME[provider]}</span>
+                    {providers.gpu && providers.gemini && <ChevronDown className="h-4 w-4 text-paper/70" />}
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setHd(true)}
-                    className={`rounded-2xl py-2.5 text-sm font-medium ${hd ? "bg-coral-400 text-cream" : "bg-ink-900 text-paper hover:bg-ink-600/60"}`}
-                  >
-                    1080p
-                  </button>
+                  {modelMenuOpen && (
+                    <div className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-2xl border border-ink-600 bg-ink-800 shadow-card">
+                      {(["gemini", "gpu"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            setProvider(m);
+                            setModelMenuOpen(false);
+                          }}
+                          className={`flex w-full flex-col items-start px-4 py-2.5 text-left hover:bg-ink-600/60 ${
+                            provider === m ? "text-coral-500" : ""
+                          }`}
+                        >
+                          <span className="text-sm font-semibold">{MODEL_NAME[m]}</span>
+                          <span className="text-xs text-paper/60">
+                            {m === "gemini" ? "Google, same as Flow · paid per second" : "Our own GPU · free, lower quality"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div className="mt-1.5 px-2.5 pb-1 pt-2">
-                  <div className="mb-3 flex justify-between text-sm font-medium">
+                <div className="mt-1 grid grid-cols-3 gap-1 rounded-2xl bg-ink-900 p-1">
+                  {(["360p", "720p", "1080p"] as const).map((r) => {
+                    const off = r === "360p" && provider === "gpu";
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={busy || off}
+                        onClick={() => setResolution(r)}
+                        title={r === "360p" ? (off ? "360p is for Gemini only" : "Cheaper draft quality") : undefined}
+                        className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-medium transition-colors ${
+                          shownResolution === r ? "bg-coral-400 text-cream" : "text-paper hover:bg-ink-600/60"
+                        } ${off ? "cursor-not-allowed opacity-40" : ""}`}
+                      >
+                        {r}
+                        {r === "360p" && <Info className="h-3.5 w-3.5" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="px-3 pb-1 pt-3">
+                  <div className="mb-2 flex justify-between text-sm font-medium">
                     <span className="text-paper/80">Length</span>
                     <span>{duration} Sec</span>
                   </div>
@@ -968,11 +1168,11 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                     className="w-full cursor-pointer accent-coral-400"
                   />
                   {duration === 30 && provider === "gemini" && (
-                    <p className="mt-2 text-xs text-paper/60">Made as {longParts} parts</p>
+                    <p className="mt-1 text-xs text-paper/60">Made as {longParts} parts</p>
                   )}
                 </div>
 
-                <div className="mt-2 grid grid-cols-4 gap-1 rounded-2xl bg-ink-900 p-1">
+                <div className="mt-1 grid grid-cols-4 gap-1 rounded-2xl bg-ink-900 p-1">
                   {[1, 2, 3, 4].map((n) => (
                     <button
                       key={n}
@@ -988,7 +1188,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                   ))}
                 </div>
 
-                <div className="mt-2 flex items-center gap-2 rounded-2xl border border-ink-600 bg-ink-700 px-3.5 py-2.5">
+                <div className="mt-1 flex items-center gap-2 rounded-2xl bg-ink-700 px-3.5 py-2">
                   <Ban className="h-4 w-4 shrink-0 text-paper/50" />
                   <input
                     value={negativePrompt}
@@ -999,26 +1199,15 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                   />
                 </div>
 
-                {(provider === "gemini" || providers.gemini) && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setEnhance((v) => !v)}
-                  className="mt-2 flex w-full items-center gap-3 rounded-2xl border border-ink-600 bg-ink-700 px-3.5 py-2.5 text-left"
-                >
-                  <Wand2 className="h-4 w-4 shrink-0 text-coral-500" />
-                  <span className="flex-1">
-                    <span className="block text-sm font-medium">Enhance prompt</span>
-                    <span className="block text-xs text-paper/60">Turns a long brief into a clean shot plan first</span>
-                  </span>
-                  <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${enhance ? "bg-coral-400" : "bg-ink-500"}`}>
-                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-cream shadow transition-all ${enhance ? "left-[18px]" : "left-0.5"}`} />
-                  </span>
-                </button>
-                )}
-
-                <p className="px-2 pb-1 pt-3 text-center text-sm text-paper/75">
-                  Generates <span className="underline underline-offset-2">1 clip with sound</span>, then shows it here
+                <p className="px-2 pb-1 pt-2.5 text-center text-sm text-paper/75">
+                  {provider === "gpu" ? (
+                    <>Generating is <span className="underline underline-offset-2">free</span> on our GPU</>
+                  ) : (
+                    <>
+                      Generating will cost about{" "}
+                      <span className="underline underline-offset-2">${(COST_PER_SEC[shownResolution] * duration).toFixed(2)}</span>
+                    </>
+                  )}
                 </p>
               </div>
             )}
@@ -1093,11 +1282,26 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                   settingsOpen ? "border-coral-400 bg-coral-50 text-coral-600" : "border-ink-600 bg-ink-800 hover:border-coral-400/60"
                 }`}
               >
-                <span className="hidden sm:inline">Video · {hd ? "1080p" : "720p"} · {duration}s</span>
+                <span className="hidden sm:inline">Video · {shownResolution} · {duration}s</span>
                 <span className="sm:hidden">{duration}s</span>
                 {aspectRatio === "16:9" ? <RectangleHorizontal className="h-4 w-4" /> : <RectangleVertical className="h-4 w-4" />}
                 <span>x1</span>
               </button>
+
+              {providers.gemini && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEnhance((v) => !v)}
+                  title={enhance ? "Enhance prompt: on (turns a long brief into a clean shot plan)" : "Enhance prompt: off"}
+                  className={`relative flex h-10 w-14 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    enhance ? "border-coral-400 bg-coral-50 text-coral-500" : "border-ink-600 bg-ink-800 text-paper/60"
+                  }`}
+                >
+                  <Wand2 className="h-4 w-4" />
+                  {!enhance && <span className="absolute h-0.5 w-6 rotate-45 rounded bg-current" />}
+                </button>
+              )}
 
               <button
                 type="submit"

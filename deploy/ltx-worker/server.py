@@ -48,6 +48,9 @@ CHUNK_OVER_FRAMES = 481  # up to 20 s is one pass; longer clips use overlapping 
 CHUNK_FRAMES = 241  # 10 s windows (the default 4 s windows give visible seams and weak audio)
 CHUNK_CARRY = 25
 MAX_JOB_SECONDS = int(os.environ.get("MAX_JOB_SECONDS", "2400"))
+# 1080p: render at 720p and upscale with ffmpeg (several times faster than a native 1080p pass,
+# which may also run out of GPU memory and fall back to slow CPU offload). "1" = native 1080p.
+NATIVE_1080P = os.environ.get("LTX_NATIVE_1080P", "") == "1"
 KEEP_FILES_SECONDS = 3600
 MAX_QUEUE = 5
 
@@ -157,6 +160,12 @@ class ImageIn(BaseModel):
     role: str = "start"
 
 
+class ScreenTime(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    image: int | None = Field(default=None, ge=0)
+
+
 class JobIn(BaseModel):
     prompt: str = Field(min_length=3, max_length=4000)
     durationSeconds: float = Field(default=8, ge=2, le=30)
@@ -164,7 +173,10 @@ class JobIn(BaseModel):
     resolution: str = "720p"
     images: list[ImageIn] = []
     seed: int | None = None
-    # Second from which screenshots fill the screen ("full" mode); set by the app's prompt planner.
+    # When the screenshots are on screen, from the script: [{start, end, image?}] (seconds; image =
+    # 0-based screenshot index). Set by the app (prompt planner or the brief's own timings).
+    screenTimes: list[ScreenTime] | None = None
+    # Older apps: screenshots from this second to the end.
     screenFrom: float | None = Field(default=None, ge=0)
 
 
@@ -190,9 +202,38 @@ sec_per_frame = {"value": 1.2}  # learned from finished jobs, for the progress b
 
 
 def size_for(spec: JobIn) -> tuple[int, int]:
-    """Final output size (divisible by 64; stage 1 renders at half)."""
-    long_side, short_side = (1920, 1088) if spec.resolution == "1080p" else (1280, 704)
+    """Size LTX renders at (divisible by 64; stage 1 renders at half). 1080p renders at 720p
+    unless NATIVE_1080P, and is upscaled afterwards (see output_size)."""
+    native = spec.resolution == "1080p" and NATIVE_1080P
+    long_side, short_side = (1920, 1088) if native else (1280, 704)
     return (short_side, long_side) if spec.aspectRatio == "9:16" else (long_side, short_side)
+
+
+def output_size(spec: JobIn) -> tuple[int, int] | None:
+    """Final size when the render is upscaled (1080p from a 720p render), else None."""
+    if spec.resolution != "1080p" or NATIVE_1080P:
+        return None
+    return (1080, 1920) if spec.aspectRatio == "9:16" else (1920, 1080)
+
+
+def upscale(job: Job) -> None:
+    """720p render -> 1080p (lanczos + light sharpening), before screenshots go in so they stay crisp."""
+    size = output_size(job.spec)
+    if not size:
+        return
+    out = job.dir / "up.mp4"
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(job.video),
+         "-vf", f"scale={size[0]}:{size[1]}:flags=lanczos,unsharp=5:5:0.6:5:5:0.0",
+         "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p",
+         "-c:a", "copy", "-movflags", "+faststart", str(out)],
+        capture_output=True, text=True, timeout=900)
+    if r.returncode == 0 and out.exists() and out.stat().st_size > 10_000:
+        out.replace(job.video)
+        log.info("job %s: upscaled to %dx%d", job.id, *size)
+    else:
+        out.unlink(missing_ok=True)
+        log.error("job %s: upscale failed, keeping 720p: %s", job.id, r.stderr[-800:])
 
 
 def frames_for(seconds: float) -> int:
@@ -277,13 +318,66 @@ def wants_presenter(prompt: str) -> bool:
 
 
 def screen_start(spec: JobIn, total: float) -> float:
-    """When screenshots take over in full mode: the planner's choice, else "final/last N seconds"
+    """Default start when the script gives no windows: screenFrom, else "final/last N seconds"
     in the prompt, else the last third of the clip."""
     start = spec.screenFrom
     if start is None:
         m = re.search(r"(?:final|last)\s+(\d+(?:\.\d+)?)\s*(?:s\b|sec|second)", spec.prompt, re.I)
         start = total - float(m.group(1)) if m else total * 2 / 3
     return min(max(0.5, start), max(0.5, total - 1.5))
+
+
+def screen_schedule(spec: JobIn, total: float, n: int, default_start: float) -> list[dict]:
+    """When each screenshot shows: segments {start, end, k, ws, we, prev} where [ws, we] is the
+    window the segment belongs to (fades happen at window edges, cross-fades inside a window).
+    Windows come from the script (spec.screenTimes); without them, one window from
+    default_start to the end. A window without a chosen screenshot takes the next one in order;
+    a single window with several screenshots is shared between them."""
+    windows = []
+    for w in spec.screenTimes or []:
+        ws, we = max(0.0, min(w.start, total)), max(0.0, min(w.end, total))
+        if we - ws >= 0.5:
+            windows.append((ws, we, w.image if w.image is not None and w.image < n else None))
+    windows.sort()
+    merged = []  # drop overlaps
+    for ws, we, k in windows:
+        if merged and ws < merged[-1][1]:
+            ws = merged[-1][1]
+        if we - ws >= 0.5:
+            merged.append((ws, we, k))
+    if not merged:
+        merged = [(default_start, total, None)]
+    segments: list[dict] = []
+    if len(merged) == 1 and merged[0][2] is None and n > 1:
+        ws, we, _ = merged[0]
+        span = (we - ws) / n
+        for k in range(n):
+            segments.append({"start": ws + k * span, "end": ws + (k + 1) * span, "k": k, "ws": ws, "we": we,
+                             "prev": k - 1 if k else None})
+        return segments
+    nxt = 0
+    for ws, we, k in merged:
+        if k is None:
+            k, nxt = nxt % n, nxt + 1
+        segments.append({"start": ws, "end": we, "k": k, "ws": ws, "we": we, "prev": None})
+    return segments
+
+
+def _segment_at(segments: list[dict], t: float):
+    for seg in segments:
+        if seg["start"] <= t < seg["end"]:
+            return seg
+    return None
+
+
+def _window_alpha(seg: dict, t: float, total: float, fade: float) -> float:
+    """1 inside the window, fading in/out at its edges (no fade at the very start or end of the clip)."""
+    a = 1.0
+    if seg["ws"] > 0.05:
+        a = min(a, (t - seg["ws"]) / fade)
+    if seg["we"] < total - 0.05:
+        a = min(a, (seg["we"] - t) / fade)
+    return max(0.0, min(1.0, a))
 
 
 def tidy_prompt(prompt: str) -> str:
@@ -314,9 +408,9 @@ def final_prompt(spec: JobIn) -> str:
 #    is found and the screenshot is keyed into it (follows the camera, hands in front stay).
 #  - "panel" mode: no green found and the prompt has a presenter. The screenshots appear on a sharp
 #    wall display on the left, one after another, while the presenter stays visible on the right.
-#  - "full" mode: no green and no presenter (explainers, animations). The animation plays, then the
-#    real screenshots cross-fade in full screen for the end of the clip (like Google Flow), with a
-#    slow push-in; several screenshots share that time.
+#  - "full" mode: no green and no presenter (explainers, animations). The real screenshots fade in
+#    full screen, with a slow push-in, exactly when the script wants them (screenTimes: start,
+#    middle or end, several times if needed); without timings, for the end of the clip.
 def _probe(path: Path) -> tuple[int, int, float]:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
@@ -438,44 +532,47 @@ def _composite(job: Job, shots: list, w: int, h: int, total: float, writer) -> s
 
     if mode == "full":
         fulls = _full_layers(shots, w, h)
-        start, fade, xf, push = screen_start(job.spec, total), 0.6, 0.4, 0.05
-        span = max(0.5, (total - start) / n)
+        segments = screen_schedule(job.spec, total, n, screen_start(job.spec, total))
+        fade, xf, push = 0.5, 0.4, 0.05
         for i, frame in enumerate(_read_frames(job.video, w, h)):
             t = i / FPS
-            if t < start:
+            seg = _segment_at(segments, t)
+            if seg is None:
                 writer.write(frame.tobytes())
                 continue
-            k = min(n - 1, int((t - start) / span))
-            into = (t - start) - k * span
-            shot = _pushed(fulls[k], w, h, 1 + push * min(1.0, into / span))
-            if k > 0 and into < xf:  # cross-fade from the previous screenshot
-                prev = _pushed(fulls[k - 1], w, h, 1 + push)
+            span = max(0.5, seg["end"] - seg["start"])
+            into = t - seg["start"]
+            shot = _pushed(fulls[seg["k"]], w, h, 1 + push * min(1.0, into / span))
+            if seg["prev"] is not None and into < xf:  # cross-fade from the previous screenshot
+                prev = _pushed(fulls[seg["prev"]], w, h, 1 + push)
                 c = into / xf
                 shot = prev * (1 - c) + shot * c
-            a = min(1.0, (t - start) / fade)
+            a = _window_alpha(seg, t, total, fade)
             out = frame.astype(np.float32) * (1 - a) + shot * a
             writer.write(np.clip(out, 0, 255).astype(np.uint8).tobytes())
         return mode
 
     if mode == "panel":
         layers, (x0, y0, x1, y1) = _panel_layers(shots, w, h)
-        start, fade, xf = min(0.5, total * 0.05), 0.45, 0.35
-        span = (total - start) / n
+        segments = screen_schedule(job.spec, total, n, min(0.5, total * 0.05))
+        fade, xf = 0.45, 0.35
         for i, frame in enumerate(_read_frames(job.video, w, h)):
             t = i / FPS
-            a = min(1.0, max(0.0, (t - start) / fade))
+            seg = _segment_at(segments, t)
+            a = _window_alpha(seg, t, total, fade) if seg else 0.0
             if a <= 0:
                 writer.write(frame.tobytes())
                 continue
-            k = min(n - 1, int((t - start) / span))
+            k = seg["k"]
             out = frame.copy()
             region = out[y0:y1, x0:x1].astype(np.float32)
             rgb, al = layers[k][0][y0:y1, x0:x1], layers[k][1][y0:y1, x0:x1] * a
             region = region * (1 - al) + rgb * al
-            into = (t - start) - k * span  # cross-fade from the previous screenshot
-            if k > 0 and into < xf:
+            into = t - seg["start"]  # cross-fade from the previous screenshot
+            if seg["prev"] is not None and into < xf:
                 c = 1 - into / xf
-                rgb, al = layers[k - 1][0][y0:y1, x0:x1], layers[k - 1][1][y0:y1, x0:x1] * a * c
+                p = seg["prev"]
+                rgb, al = layers[p][0][y0:y1, x0:x1], layers[p][1][y0:y1, x0:x1] * a * c
                 region = region * (1 - al) + rgb * al
             out[y0:y1, x0:x1] = np.clip(region, 0, 255).astype(np.uint8)
             writer.write(out.tobytes())
@@ -517,6 +614,10 @@ def postprocess(job: Job) -> None:
     from PIL import Image
 
     spec = job.spec
+    try:
+        upscale(job)
+    except Exception as e:  # noqa: BLE001
+        log.exception("job %s: upscale error: %s", job.id, e)
     shots = []
     for n, img in enumerate(spec.images):
         if img.role == "screen":
@@ -544,7 +645,7 @@ def postprocess(job: Job) -> None:
                     ["ffmpeg", "-y", "-loglevel", "error",
                      "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
                      "-i", str(job.video), "-map", "0:v", "-map", "1:a", "-af", audio,
-                     "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
+                     "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
                      "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out)],
                     stdin=subprocess.PIPE, stderr=ef)
                 try:

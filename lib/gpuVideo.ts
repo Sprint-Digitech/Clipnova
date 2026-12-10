@@ -80,7 +80,7 @@ export async function generateOnGpu(
     aspectRatio: options.aspectRatio,
     resolution: options.resolution,
     images: options.images || [],
-    ...(options.screenFrom !== undefined ? { screenFrom: options.screenFrom } : {}),
+    ...(options.screenTimes?.length ? { screenTimes: options.screenTimes } : {}),
   });
   if (created.status !== 200) {
     throw new Error(created.data?.detail ? String(created.data.detail) : `The GPU video server refused the job (HTTP ${created.status}).`);

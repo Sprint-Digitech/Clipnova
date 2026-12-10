@@ -9,6 +9,7 @@ import StorageService from "@/lib/storage";
 import { processUploadedVideo } from "@/lib/videoUpload";
 import { trackJob, untrackJob } from "@/lib/queue";
 import { generateOnGpu, GpuCancelledError, GPU_VIDEO_MODEL } from "@/lib/gpuVideo";
+import { extractVoiceover, visualPromptForLtx, speak, mixNarration, screenTimesFromBrief, ScreenTime } from "@/lib/narration";
 
 /**
  * AI video generation with Google Gemini Omni (gemini-omni-1.2-flash) through the
@@ -26,7 +27,7 @@ export const VEO_DURATIONS = [4, 6, 8, 10, 15, 30] as const;
 const MAX_PART_SECONDS = 15; // longest clip the model makes in one call
 const FFMPEG_BIN = process.env.FFMPEG_PATH || "ffmpeg";
 const execFileAsync = promisify(execFile);
-export const VEO_RESOLUTIONS = ["720p", "1080p"] as const;
+export const VEO_RESOLUTIONS = ["360p", "720p", "1080p"] as const; // 360p: Gemini only
 
 export const VIDEO_PROVIDERS = ["gpu", "gemini"] as const;
 export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
@@ -48,8 +49,8 @@ export interface VeoOptions {
   /** Rewrite the prompt into a clean shot plan before generating (like Google Flow). Default true.
    *  On the GPU this needs GEMINI_API_KEY (a cheap text call); without it the prompt is sent as it is. */
   enhance?: boolean;
-  /** GPU only: second from which screenshots fill the screen (set by the GPU prompt planner). */
-  screenFrom?: number;
+  /** GPU only: when each screenshot is on screen, from the script (planner or the brief's own timings). */
+  screenTimes?: ScreenTime[];
 }
 
 export const IMAGE_ROLES = ["start", "end", "ref", "screen"] as const;
@@ -207,12 +208,35 @@ async function runGpuGeneration(jobId: string, projectId: string, options: VeoOp
   // Like Google Flow: plan the clip first. LTX cannot draw real screens, so the planner writes the
   // animation and says when the real screenshots take over (the worker puts them in afterwards).
   const apiKey = process.env.GEMINI_API_KEY;
+  const brief = options.prompt;
+  let voiceover: string | null = null;
+  let planned = false;
   if (options.enhance !== false && apiKey) {
     await prisma.job.update({ where: { id: jobId }, data: { progress: 1 } }).catch(() => {});
     const plan = await planGpuPrompt(apiKey, options, signal);
     if (signal.aborted) throw new CancelledError();
-    if (plan) options = { ...options, prompt: plan.prompt, negativePrompt: undefined, screenFrom: plan.screenFrom };
+    if (plan) {
+      options = { ...options, prompt: plan.prompt, negativePrompt: undefined, screenTimes: plan.screenTimes };
+      voiceover = plan.voiceover;
+      planned = true;
+    }
   }
+  // The narration is spoken by our own clear voice afterwards, never by LTX (it mumbles and reads
+  // directions aloud). Without the planner, cut the voiceover and UI/screenshot talk out of the prompt here.
+  if (!planned) {
+    voiceover = extractVoiceover(brief);
+    const hasScreens = (options.images || []).some((i) => i.role === "screen");
+    if (voiceover || hasScreens || brief.length > 600) {
+      options = { ...options, prompt: visualPromptForLtx(brief, voiceover) };
+      console.log(`[AI VIDEO ${jobId}] LTX prompt (cleaned):\n${options.prompt}`);
+    }
+  }
+  // Screenshots go in where the script talks about them (not always at the end)
+  if (!options.screenTimes && (options.images || []).some((i) => i.role === "screen")) {
+    options = { ...options, screenTimes: screenTimesFromBrief(brief, options.durationSeconds) };
+  }
+  if (options.screenTimes) console.log(`[AI VIDEO ${jobId}] screenshots at: ${JSON.stringify(options.screenTimes)}`);
+  if (voiceover) console.log(`[AI VIDEO ${jobId}] narration: ${voiceover}`);
   const startedAt = Date.now();
   console.log(`[AI VIDEO ${jobId}] generating on the GPU (${options.durationSeconds}s ${options.resolution} ${options.aspectRatio}, ${options.images?.length || 0} image(s))`);
   let last = 0;
@@ -226,10 +250,24 @@ async function runGpuGeneration(jobId: string, projectId: string, options: VeoOp
   console.log(`[AI VIDEO ${jobId}] done on the GPU: ${(video.length / 1e6).toFixed(1)} MB in ${Math.round((Date.now() - startedAt) / 1000)}s`);
   await prisma.job.update({ where: { id: jobId }, data: { progress: 95 } });
 
+  let finalVideo = video;
+  if (voiceover && !signal.aborted) {
+    const workDir = await fs.mkdtemp(path.join(process.env.TEMP_DIR || os.tmpdir(), "narration-"));
+    try {
+      const mp3 = await speak(voiceover, options.durationSeconds, workDir);
+      finalVideo = await mixNarration(video, mp3, workDir);
+      console.log(`[AI VIDEO ${jobId}] narration mixed in`);
+    } catch (err: any) {
+      console.warn(`[AI VIDEO ${jobId}] narration skipped, keeping the clip's own sound:`, err?.message || err);
+    } finally {
+      await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   if (signal.aborted) throw new CancelledError();
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw new CancelledError();
-  const stored = await StorageService.saveUpload(video, `ai_${Date.now()}.mp4`, "video/mp4");
+  const stored = await StorageService.saveUpload(finalVideo, `ai_${Date.now()}.mp4`, "video/mp4");
   const processed = await processUploadedVideo(project, stored);
   if (!processed.ok) throw new Error(processed.error);
 }
@@ -402,8 +440,8 @@ const GPU_PLANNER_INSTRUCTIONS = (o: VeoOptions) => {
 The video model is LTX (open source). It makes one continuous ${o.durationSeconds}-second, ${o.aspectRatio} clip with sound from a text prompt. It cannot draw readable text, logos or software screens.
 ${
   screens
-    ? `The user attached ${screens} SCREENSHOT(s) of software. They are NOT given to LTX: the tool puts the real screenshot(s) full screen into the finished video automatically, from second "screenFrom" to the end, with a smooth cross-fade. Choose screenFrom from the brief (for example "during the final 5 seconds" of a 15-second clip means 10). If the brief does not say, use the last third of the clip.`
-    : "No screenshots are attached; set screenFrom to null."
+    ? `The user attached ${screens} SCREENSHOT(s) of software (numbered 1..${screens} in the order shown). They are NOT given to LTX: the tool puts each real screenshot full screen into the finished video automatically, with smooth fades, during the time windows you give in "screens". Place every window exactly where the brief or the voiceover talks about that screen - at the start, in the middle or at the end - and a screenshot may appear more than once. Follow timings the brief states (for example "during the final 5 seconds" of a 15-second clip is 10 to 15). If the brief only says what is said while the screen shows, estimate when those words are spoken (about 2.6 words a second). Windows must not overlap and should last at least 2 seconds.`
+    : 'No screenshots are attached; set "screens" to [].'
 }
 Other attached images (first frame, last frame, references) are given to LTX as guides; they are introduced by a line saying what each is for.
 
@@ -412,12 +450,13 @@ Write the LTX prompt:
 - Keep the user's style, characters and story. Keep one consistent character design.
 - Resolve contradictions using what is actually attached: if the brief talks about a previous clip or a final frame that is not attached, drop it and make the clip self-contained.
 - Do not describe software screens, UI, text, logos, subtitles or captions. ${
-    screens ? "For the seconds after screenFrom, describe the last scene calmly settling (it will be covered by the real screen)." : ""
+    screens ? "During the screenshot windows, describe the scene calmly holding still (it will be covered by the real screen) so the cuts in and out look smooth." : ""
   }
-- Audio: copy any voiceover word for word in double quotes and describe the narrator voice and tone; otherwise describe soft background music.
+- Audio: the narration is recorded separately by a real voice, so the prompt must contain NO speech, dialogue or voiceover text; end it with "No speech, no dialogue. Soft background music only."
+- Put the exact words to be spoken (the voiceover / narration, copied word for word, without any directions) in "voiceover", or null if the brief has none.
 - Under 1800 characters.
 
-Answer with JSON only, no markdown: {"prompt": "...", "screenFrom": <number or null>}
+Answer with JSON only, no markdown: {"prompt": "...", "screens": [{"image": 1, "from": <seconds>, "to": <seconds>}], "voiceover": "..." or null}
 
 USER BRIEF:
 `;
@@ -446,11 +485,19 @@ async function planGpuPrompt(apiKey: string, options: VeoOptions, signal: AbortS
       console.warn(`[AI VIDEO] GPU prompt planner skipped (HTTP ${status}): ${apiError(data, "no plan returned")}`);
       return null;
     }
-    const from = Number(plan.screenFrom);
-    const screenFrom =
-      Number.isFinite(from) && from >= 0 && from < options.durationSeconds - 1 ? Math.round(from * 10) / 10 : undefined;
-    console.log(`[AI VIDEO] GPU plan with ${PROMPT_MODEL} (screens from ${screenFrom ?? "auto"}s):\n${prompt}`);
-    return { prompt: prompt.slice(0, 4000), screenFrom };
+    const screenTimes: ScreenTime[] | undefined = Array.isArray(plan.screens)
+      ? plan.screens
+          .map((w: any) => ({
+            start: Math.max(0, Number(w?.from)),
+            end: Math.min(options.durationSeconds, Number(w?.to)),
+            image: Number.isFinite(Number(w?.image)) ? Math.max(0, Number(w.image) - 1) : undefined,
+          }))
+          .filter((w: ScreenTime) => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end - w.start >= 0.8)
+          .sort((x: ScreenTime, y: ScreenTime) => x.start - y.start)
+      : undefined;
+    const voiceover = typeof plan.voiceover === "string" && plan.voiceover.trim().length >= 5 ? plan.voiceover.trim() : null;
+    console.log(`[AI VIDEO] GPU plan with ${PROMPT_MODEL} (screens ${JSON.stringify(screenTimes ?? "auto")}):\n${prompt}`);
+    return { prompt: prompt.slice(0, 4000), screenTimes: screenTimes?.length ? screenTimes : undefined, voiceover };
   } catch (err: any) {
     if (err instanceof CancelledError) throw err;
     console.warn("[AI VIDEO] GPU prompt planner failed, using the original prompt:", err?.message || err);

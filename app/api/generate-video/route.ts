@@ -20,7 +20,7 @@ export async function GET() {
 /**
  * Generate a video from a text prompt with Gemini Omni.
  * Body: { prompt, negativePrompt?, title?, aspectRatio: "16:9"|"9:16", durationSeconds: 4|6|8|10|15|30 (30 = two 15 s parts),
- *         resolution?: "720p"|"1080p", images?: ["data:image/jpeg;base64,...", ...] (max 6),
+ *         resolution?: "360p"|"720p"|"1080p" (360p Gemini only), images?: ["data:image/jpeg;base64,...", ...] (max 6),
  *         imageRoles?: ("start"|"end"|"ref"|"screen")[] (one per image),
  *         enhance?: boolean (Gemini only, default true: rewrite the prompt first) }
  *       The older form { startFrame? | image?: dataURL, references?: dataURL[] } is also accepted.
@@ -52,7 +52,9 @@ export async function POST(req: NextRequest) {
   const durationSeconds = VEO_DURATIONS.includes(Number(body.durationSeconds) as any)
     ? (Number(body.durationSeconds) as VeoOptions["durationSeconds"])
     : 8;
-  const resolution = body.resolution === "1080p" ? "1080p" : "720p";
+  // 360p (cheap drafts) is Gemini only; the GPU makes 720p then
+  const resolution =
+    body.resolution === "1080p" ? "1080p" : body.resolution === "360p" && provider === "gemini" ? "360p" : "720p";
   const negativePrompt = String(body.negativePrompt || "").trim().slice(0, 1000) || undefined;
 
   // Optional photos, sent as data URLs (the browser resizes them to JPEG first).
