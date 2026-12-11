@@ -10,3 +10,17 @@ video.fovestta.com {
 		}
 	}
 }
+
+# Team file drive (Nextcloud). Runs from /opt/drive in its own containers, joined to the clipnova network.
+drive.fovestta.com {
+	encode gzip
+	header Strict-Transport-Security "max-age=15552000"
+	redir /.well-known/carddav /remote.php/dav 301
+	redir /.well-known/caldav /remote.php/dav 301
+	reverse_proxy drive-app:80 {
+		transport http {
+			read_timeout 2h
+			write_timeout 2h
+		}
+	}
+}
