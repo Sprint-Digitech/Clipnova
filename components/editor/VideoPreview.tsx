@@ -56,7 +56,7 @@ export default function VideoPreview() {
   }, []);
 
   const {
-    projectId, projectTitle, videoUrl, videoWidth, videoHeight, duration, currentTime, setCurrentTime, isPlaying, setIsPlaying, isPreviewMode, setIsPreviewMode, segments, activeSegmentId, activeWordId, style, hook, audio, updateStyle, saveToServer, video, videoTool, audioFx, updateVideo,
+    projectId, projectTitle, videoUrl, videoWidth, videoHeight, duration, currentTime, setCurrentTime, isPlaying, setIsPlaying, isPreviewMode, setIsPreviewMode, segments, activeSegmentId, activeWordId, style, hook, audio, updateStyle, updateSegmentStyle, saveToServer, video, videoTool, audioFx, updateVideo,
   } = useEditorStore(
     useShallow((s) => ({
       projectId: s.projectId,
@@ -78,6 +78,7 @@ export default function VideoPreview() {
       hook: s.hook,
       audio: s.audio,
       updateStyle: s.updateStyle,
+      updateSegmentStyle: s.updateSegmentStyle,
       saveToServer: s.saveToServer,
       video: s.video,
       videoTool: s.videoTool,
@@ -356,27 +357,34 @@ export default function VideoPreview() {
     return `rgba(${r}, ${g}, ${b}, ${opacity})`;
   };
 
-  // Drag to position caption both horizontally and vertically
+  // Drag to place a caption. It moves only the caption on screen, so each line of text can sit
+  // in its own spot for its own time (left, right, top...). Shift+drag moves every caption.
   const handleMouseDownCaption = (e: React.MouseEvent) => {
-    if (!canEditCaption) return;
+    if (!canEditCaption || !activeSegment) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(true);
 
+    const segmentId = activeSegment.id;
+    const moveAll = e.shiftKey;
     const startX = e.clientX;
     const startY = e.clientY;
     const startPosX = effectiveStyle.positionX ?? 50;
     const startPosY = effectiveStyle.positionY ?? 75;
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       if (!containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
       const deltaXPercent = ((moveEvent.clientX - startX) / rect.width) * 100;
       const deltaYPercent = ((moveEvent.clientY - startY) / rect.height) * 100;
-
-      const newPosX = Math.min(85, Math.max(15, Math.round(startPosX + deltaXPercent)));
-      const newPosY = Math.min(90, Math.max(10, Math.round(startPosY + deltaYPercent)));
-      updateStyle({ positionX: newPosX, positionY: newPosY });
+      // anywhere in the frame, as long as the whole caption stays inside it
+      const halfW = Math.min(49, (box.width / 2 / rect.width) * 100);
+      const halfH = Math.min(49, (box.height / 2 / rect.height) * 100);
+      const newPosX = Math.min(100 - halfW - 1, Math.max(halfW + 1, Math.round(startPosX + deltaXPercent)));
+      const newPosY = Math.min(100 - halfH - 1, Math.max(halfH + 1, Math.round(startPosY + deltaYPercent)));
+      if (moveAll) updateStyle({ positionX: newPosX, positionY: newPosY });
+      else updateSegmentStyle(segmentId, { positionX: newPosX, positionY: newPosY });
     };
 
     const handleMouseUp = () => {
@@ -649,6 +657,7 @@ export default function VideoPreview() {
           {activeSegment && visibleWords.length > 0 && px > 0 && !isCropping && (
             <div
               onMouseDown={handleMouseDownCaption}
+              title={canEditCaption ? "Drag: move this caption · Shift+drag: move all captions" : undefined}
               className={`group absolute z-20 ${
                 !canEditCaption
                   ? "pointer-events-none"

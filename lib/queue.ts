@@ -4,6 +4,7 @@ import fs from "fs/promises";
 import prisma from "@/lib/db";
 import StorageService from "@/lib/storage";
 import { audioFxKey, normalizeVideoEdit } from "@/lib/videoEdit";
+import { fixCaptionSpelling } from "@/lib/captionSpelling";
 
 const PYTHON_PATH = process.env.PYTHON_PATH || "python";
 const TRANSCRIBE_SCRIPT = path.resolve("./worker/transcribe.py");
@@ -199,7 +200,11 @@ export const JobService = {
         try {
           const rawResult = await fs.readFile(outputJsonPath, "utf-8");
           const result = JSON.parse(rawResult);
-          const segments = Array.isArray(result.segments) ? result.segments : [];
+          // Correct misspelt words (same words, same timings); unchanged if it cannot run
+          const segments = await fixCaptionSpelling(Array.isArray(result.segments) ? result.segments : [], {
+            language: result.language,
+            romanHindi: !!options.showInEnglishLetters,
+          });
 
           // Replace previous captions atomically
           await prisma.$transaction([

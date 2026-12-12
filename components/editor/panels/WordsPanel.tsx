@@ -3,13 +3,16 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore, CaptionSegment, Word } from "@/stores/useEditorStore";
-import { Sparkles, ArrowDown, Volume2, AlertCircle } from "lucide-react";
+import { Sparkles, ArrowDown, Volume2, AlertCircle, SpellCheck, Loader2 } from "lucide-react";
 
 export default function WordsPanel() {
   const {
     segments, style, updateWordText, updateWordTiming, toggleWordEnabled, reflowWordsPerLine, activeSegmentId, activeWordId, saveToServer, setIsWizardOpen,
+    projectId, setSegments,
   } = useEditorStore(
     useShallow((s) => ({
+      projectId: s.projectId,
+      setSegments: s.setSegments,
       segments: s.segments,
       style: s.style,
       updateWordText: s.updateWordText,
@@ -33,6 +36,42 @@ export default function WordsPanel() {
   const [editEnd, setEditEnd] = useState(0);
 
   const [editError, setEditError] = useState<string | null>(null);
+  const [spelling, setSpelling] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+
+  // Correct misspelt words in every caption (same words, same timings; Ctrl+Z undoes it)
+  const handleFixSpelling = async () => {
+    if (spelling.busy || !projectId) return;
+    setSpelling({ busy: true, note: null });
+    try {
+      const res = await fetch(`/api/projects/${projectId}/captions/fix-spelling`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ segments: segments.map((s) => ({ id: s.id, words: s.words.map((w) => ({ word: w.word })) })) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Spelling fix failed");
+      const byId = new Map<string, string[]>((data.segments || []).map((s: any) => [s.id, s.words]));
+      let changed = 0;
+      const current = useEditorStore.getState().segments;
+      const next = current.map((seg) => {
+        const fixed = byId.get(seg.id);
+        if (!fixed || fixed.length !== seg.words.length) return seg;
+        const words = seg.words.map((w, i) => {
+          if (typeof fixed[i] !== "string" || !fixed[i] || fixed[i] === w.word) return w;
+          changed++;
+          return { ...w, word: fixed[i] };
+        });
+        return { ...seg, words, text: words.map((w) => w.word).join(" ") };
+      });
+      if (changed) {
+        setSegments(next);
+        saveToServer();
+      }
+      setSpelling({ busy: false, note: changed ? `Fixed ${changed} word${changed > 1 ? "s" : ""}` : "No spelling mistakes found" });
+    } catch (err: any) {
+      setSpelling({ busy: false, note: err.message || "Spelling fix failed" });
+    }
+  };
   const targetPerLine = style.wordsPerLine || 4;
 
   const handleStartEditingWord = useCallback((segId: string, word: Word, e: React.MouseEvent) => {
@@ -91,14 +130,28 @@ export default function WordsPanel() {
           <p className="text-xs text-paper/75">
             Tap a word to edit; tap a gap to split.
           </p>
-          <button
-            onClick={() => setIsWizardOpen(true)}
-            className="flex items-center gap-1 text-[11px] text-coral-500 hover:text-coral-600 font-semibold transition-colors"
-          >
-            <Sparkles className="h-3 w-3" />
-            Re-transcribe
-          </button>
+          <div className="flex items-center gap-3">
+            {segments.length > 0 && (
+              <button
+                onClick={handleFixSpelling}
+                disabled={spelling.busy}
+                title="Correct misspelt words (timings stay the same, Ctrl+Z to undo)"
+                className="flex items-center gap-1 text-[11px] text-coral-500 hover:text-coral-600 font-semibold transition-colors disabled:opacity-60"
+              >
+                {spelling.busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <SpellCheck className="h-3 w-3" />}
+                {spelling.busy ? "Fixing..." : "Fix spelling"}
+              </button>
+            )}
+            <button
+              onClick={() => setIsWizardOpen(true)}
+              className="flex items-center gap-1 text-[11px] text-coral-500 hover:text-coral-600 font-semibold transition-colors"
+            >
+              <Sparkles className="h-3 w-3" />
+              Re-transcribe
+            </button>
+          </div>
         </div>
+        {spelling.note && <p className="mt-1.5 text-[11px] text-paper/75">{spelling.note}</p>}
       </div>
 
       {/* Segments List */}
