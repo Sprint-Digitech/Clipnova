@@ -8,6 +8,9 @@ import {
   Download,
   Film,
   Flag,
+  FolderInput,
+  FolderMinus,
+  FolderPlus,
   Heart,
   ImageIcon,
   Pencil,
@@ -36,13 +39,18 @@ interface Props {
   hasFrame: boolean;
   onAction: (action: MediaAction) => void;
   onClose: () => void;
+  /** AI Studio projects the video can be moved to, and the one it is in now. */
+  projects?: { id: string; name: string }[];
+  currentProjectId?: string | null;
+  /** Move into a project id, "new" for a new project, or null to take it out of its project. */
+  onMove?: (target: string | "new" | null) => void;
 }
 
 /** Flow-style "More" menu for a media tile. Items the app cannot do yet are shown disabled. */
-export default function MediaMenu({ anchor, favorite, hasVideo, hasFrame, onAction, onClose }: Props) {
+export default function MediaMenu({ anchor, favorite, hasVideo, hasFrame, onAction, onClose, projects = [], currentProjectId = null, onMove }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: anchor.x, top: anchor.y });
-  const [sub, setSub] = useState<"download" | "scene" | null>(null);
+  const [sub, setSub] = useState<"download" | "scene" | "move" | null>(null);
 
   // Keep the menu inside the window
   useLayoutEffect(() => {
@@ -125,6 +133,34 @@ export default function MediaMenu({ anchor, favorite, hasVideo, hasFrame, onActi
           </div>
         )}
       </div>
+      {onMove && (
+        <div className="relative" onMouseEnter={() => setSub("move")} onMouseLeave={() => setSub(null)}>
+          {item(FolderInput, "Move to project", () => setSub(sub === "move" ? null : "move"), { arrow: true })}
+          {sub === "move" && (
+            <div className="absolute right-full top-0 mr-1 max-h-[320px] w-[230px] overflow-y-auto rounded-[18px] border border-ink-600 bg-ink-800 p-1.5 shadow-card">
+              {item(FolderPlus, "New project…", () => {
+                onMove("new");
+                onClose();
+              })}
+              {projects
+                .filter((p) => p.id !== currentProjectId)
+                .map((p) => (
+                  <div key={p.id}>
+                    {item(FolderInput, p.name, () => {
+                      onMove(p.id);
+                      onClose();
+                    })}
+                  </div>
+                ))}
+              {currentProjectId &&
+                item(FolderMinus, "Remove from project", () => {
+                  onMove(null);
+                  onClose();
+                })}
+            </div>
+          )}
+        </div>
+      )}
       {item(Copy, "Copy", hasVideo ? () => act("copy") : undefined)}
       {item(Pencil, "Rename", () => act("rename"))}
       {item(Share2, "Share", hasVideo ? () => act("share") : undefined)}

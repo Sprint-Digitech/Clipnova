@@ -74,6 +74,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (body.aspectRatio !== undefined && ["9:16", "16:9", "1:1"].includes(body.aspectRatio)) {
       updateData.aspectRatio = body.aspectRatio;
     }
+    // Move the video into an AI Studio project (or out of it with null)
+    if (body.studioProjectId !== undefined) {
+      if (body.studioProjectId === null) {
+        updateData.studioProjectId = null;
+      } else {
+        const folder = await prisma.studioProject.findUnique({ where: { id: String(body.studioProjectId) } });
+        if (!folder || folder.userId !== session.userId) {
+          return NextResponse.json({ error: "Project not found" }, { status: 404 });
+        }
+        updateData.studioProjectId = folder.id;
+        await prisma.studioProject.update({ where: { id: folder.id }, data: { updatedAt: new Date() } });
+      }
+    }
     if (body.editorState !== undefined) {
       updateData.editorState = typeof body.editorState === "string" 
         ? body.editorState 

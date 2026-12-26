@@ -117,8 +117,17 @@ export async function POST(req: NextRequest) {
   }
 
   const title = String(body.title || "").trim().slice(0, 120) || `AI: ${prompt.slice(0, 60)}`;
+  // The AI Studio project (folder) the video is made in, if it is the user's
+  let studioProjectId: string | null = null;
+  if (typeof body.studioProjectId === "string" && body.studioProjectId) {
+    const folder = await prisma.studioProject.findUnique({ where: { id: body.studioProjectId } });
+    if (folder && folder.userId === session.userId) {
+      studioProjectId = folder.id;
+      await prisma.studioProject.update({ where: { id: folder.id }, data: { updatedAt: new Date() } });
+    }
+  }
   const project = await prisma.project.create({
-    data: { userId: session.userId, title, aspectRatio, status: "DRAFT" },
+    data: { userId: session.userId, title, aspectRatio, status: "DRAFT", studioProjectId },
   });
 
   try {

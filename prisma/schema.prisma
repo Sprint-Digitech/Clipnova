@@ -30,8 +30,22 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   projects     Project[]
+  studioProjects StudioProject[]
 
   @@index([status])
+}
+
+// An AI Studio project (like a project in Google Flow): a folder that holds the videos made in it
+model StudioProject {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String    @default("Untitled project")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  videos    Project[]
+
+  @@index([userId])
 }
 
 model Project {
@@ -47,6 +61,9 @@ model Project {
   sourceVideo  String?
   thumbnailUrl String?
   editorState  String?          // Serialized editor state
+  // AI Studio project this video belongs to (null = not in a project); deleting the project keeps the video
+  studioProjectId String?
+  studioProject   StudioProject? @relation(fields: [studioProjectId], references: [id], onDelete: SetNull)
   status       String           @default("DRAFT") // DRAFT, TRANSCRIBING, READY, RENDERING, COMPLETED, ERROR
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
@@ -56,6 +73,7 @@ model Project {
   jobs         Job[]
 
   @@index([userId])
+  @@index([studioProjectId])
 }
 
 model CaptionSegment {

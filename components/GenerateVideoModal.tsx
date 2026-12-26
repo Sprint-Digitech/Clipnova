@@ -7,6 +7,11 @@ import MediaMenu, { MediaAction } from "@/components/ai-studio/MediaMenu";
 import {
   AlertCircle,
   ChevronDown,
+  ChevronLeft,
+  Folder,
+  FolderKanban,
+  FolderPlus,
+  Pencil,
   CornerDownLeft,
   Heart,
   MoreVertical,
@@ -52,9 +57,20 @@ interface MediaProject {
   thumbnailUrl: string | null;
   sourceVideo: string | null;
   updatedAt: string;
+  /** The AI Studio project (folder) it is in, if any */
+  studioProjectId?: string | null;
 }
 
-type View = "all" | "images" | "videos" | "characters" | "scenes" | "uploads" | "library" | "tools" | "trash";
+/** An AI Studio project, like a project in Google Flow: it holds the videos made in it. */
+interface StudioProjectItem {
+  id: string;
+  name: string;
+  videoCount: number;
+  coverUrl: string | null;
+  updatedAt: string;
+}
+
+type View = "projects" | "all" | "images" | "videos" | "characters" | "scenes" | "uploads" | "library" | "tools" | "trash";
 
 const DURATIONS = [4, 6, 8, 10, 15, 30]; // 30 s is made in parts, joined on the server
 /** Long briefs are fine: the GPU path plans/condenses them; the server checks the same limit. */
@@ -205,7 +221,13 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Studio layout state (display only)
-  const [view, setView] = useState<View>("all");
+  const [view, setView] = useState<View>("projects");
+  // Like Flow: projects hold their own videos; the open project scopes the grid and new videos
+  const [studioProjects, setStudioProjects] = useState<StudioProjectItem[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
+  const [renamingProject, setRenamingProject] = useState<string | null>(null);
+  const generatingFolderRef = useRef<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -270,7 +292,86 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   useEffect(() => {
     if (!open) return;
     void loadMedia();
+    void loadProjects();
   }, [open]);
+
+  function loadProjects() {
+    setProjectsLoading(true);
+    return fetch("/api/studio-projects")
+      .then((r) => (r.ok ? r.json() : { projects: [] }))
+      .then((d) => setStudioProjects(d.projects || []))
+      .catch(() => setStudioProjects([]))
+      .finally(() => setProjectsLoading(false));
+  }
+
+  function openProject(id: string | null) {
+    setCurrentProjectId(id);
+    setSearch("");
+    setView("all");
+  }
+
+  /** New project (opened straight away, like Flow); returns its id. */
+  async function createProject(openIt = true): Promise<string | null> {
+    const name = window.prompt("Project name", "Untitled project");
+    if (name === null) return null;
+    const r = await fetch("/api/studio-projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }).catch(() => null);
+    if (!r || !r.ok) {
+      setError("Could not create the project.");
+      return null;
+    }
+    const { project } = await r.json();
+    setStudioProjects((prev) => [project, ...prev]);
+    if (openIt) openProject(project.id);
+    return project.id;
+  }
+
+  async function renameProject(id: string, name: string) {
+    const clean = name.trim();
+    setRenamingProject(null);
+    const old = studioProjects.find((p) => p.id === id);
+    if (!clean || !old || clean === old.name) return;
+    setStudioProjects((prev) => prev.map((p) => (p.id === id ? { ...p, name: clean } : p)));
+    const r = await fetch(`/api/studio-projects/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: clean }),
+    }).catch(() => null);
+    if (!r || !r.ok) {
+      setStudioProjects((prev) => prev.map((p) => (p.id === id ? old : p)));
+      setError("Could not rename the project.");
+    }
+  }
+
+  async function deleteProject(id: string) {
+    const p = studioProjects.find((x) => x.id === id);
+    if (!p || !confirm(`Delete the project "${p.name}"? Its videos are kept and move to All media.`)) return;
+    const r = await fetch(`/api/studio-projects/${id}`, { method: "DELETE" }).catch(() => null);
+    if (!r || !r.ok) return setError("Could not delete the project.");
+    setStudioProjects((prev) => prev.filter((x) => x.id !== id));
+    setMedia((prev) => prev.map((m) => (m.studioProjectId === id ? { ...m, studioProjectId: null } : m)));
+    if (currentProjectId === id) setCurrentProjectId(null);
+    setToast("Project deleted");
+  }
+
+  /** Move a video into a project ("new" makes one first) or out of its project (null). */
+  async function moveVideo(video: MediaProject, target: string | "new" | null) {
+    const folder = target === "new" ? await createProject(false) : target;
+    if (target === "new" && !folder) return;
+    const r = await fetch(`/api/projects/${video.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ studioProjectId: folder }),
+    }).catch(() => null);
+    if (!r || !r.ok) return setError("Could not move this video.");
+    setMedia((prev) => prev.map((m) => (m.id === video.id ? { ...m, studioProjectId: folder } : m)));
+    const name = studioProjects.find((x) => x.id === folder)?.name;
+    setToast(folder ? `Moved to ${name || "the project"}` : "Removed from the project");
+    void loadProjects();
+  }
 
   /** Open a clip in the preview page; the prompt comes from its generation job when not known. */
   async function openPreview(item: PreviewItem, knownPrompt?: string, refImages: string[] = []) {
@@ -422,6 +523,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     }
     setMedia((prev) => prev.filter((p) => p.id !== id));
     setPreview(null);
+    void loadProjects();
     onGeneratedRef.current?.();
   }
 
@@ -580,11 +682,13 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           images: images.length ? images.map((i) => i.src) : undefined,
           imageRoles: images.length ? images.map((i) => i.role) : undefined,
           enhance,
+          studioProjectId: currentProjectId || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not start generation.");
       jobRef.current = { jobId: data.job.id, projectId: data.project.id };
+      generatingFolderRef.current = currentProjectId;
       setPrompt(""); // like Flow: the composer clears and the prompt moves to the generating tile
 
       pollRef.current = setInterval(async () => {
@@ -601,6 +705,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
             onGeneratedRef.current?.();
             // Stay in the studio: show the finished clip in the preview page
             await loadMedia();
+            void loadProjects();
             setBusy(false);
             setView("all");
             void openPreview(
@@ -638,14 +743,21 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
   const generatingProject = jobRef.current?.projectId;
 
   const q = search.trim().toLowerCase();
+  const currentProject = studioProjects.find((p) => p.id === currentProjectId) || null;
   const visibleMedia = media.filter(
-    (p) => p.id !== generatingProject && (!q || p.title.toLowerCase().includes(q))
+    (p) =>
+      p.id !== generatingProject &&
+      (!currentProjectId || p.studioProjectId === currentProjectId) &&
+      (!q || p.title.toLowerCase().includes(q))
   );
+  // The generating tile shows in the project it is being made in (and in All media)
+  const showGenerating = busy && (!currentProjectId || generatingFolderRef.current === currentProjectId);
   const mediaForView =
     view === "all" ? visibleMedia : view === "videos" ? visibleMedia.filter((p) => p.sourceVideo || p.thumbnailUrl) : [];
 
   const navTop: { id: View; label: string; icon: any }[] = [
-    { id: "all", label: "All media", icon: LayoutGrid },
+    { id: "projects", label: "Projects", icon: FolderKanban },
+    { id: "all", label: currentProject ? "Project media" : "All media", icon: LayoutGrid },
     { id: "images", label: "Images", icon: ImageIcon },
     { id: "videos", label: "Videos", icon: Video },
     { id: "characters", label: "Characters", icon: PersonStanding },
@@ -657,7 +769,10 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     <button
       key={id}
       type="button"
-      onClick={() => setView(id)}
+      onClick={() => {
+        if (id === "projects") setCurrentProjectId(null);
+        setView(id);
+      }}
       title={collapsed ? label : undefined}
       className={`group flex w-full items-center gap-4 rounded-2xl px-4 py-3 text-[15px] font-medium transition-colors ${
         view === id ? "bg-coral-400/15 text-coral-500" : "text-paper hover:bg-ink-600/60"
@@ -682,7 +797,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     </div>
   );
 
-  const generatingTile = busy && (
+  const generatingTile = showGenerating && (
     <div className="relative aspect-video overflow-hidden rounded-2xl border border-ink-600 bg-gradient-to-br from-ink-700 via-ink-800 to-ink-950 shadow-card">
       <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_30%_20%,rgba(255,104,69,0.14),transparent_60%)]" />
       <span className="absolute left-4 top-4 text-paper/50">
@@ -801,7 +916,143 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
     </div>
   );
 
+  const projectCard = (p: StudioProjectItem) => (
+    <div
+      key={p.id}
+      role="button"
+      tabIndex={0}
+      onClick={() => renamingProject !== p.id && openProject(p.id)}
+      onKeyDown={(e) => e.key === "Enter" && renamingProject !== p.id && openProject(p.id)}
+      className="group cursor-pointer overflow-hidden rounded-2xl border border-ink-600 bg-ink-800 shadow-card transition-colors hover:border-coral-400"
+    >
+      <div className="relative aspect-video bg-ink-700">
+        {p.coverUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={p.coverUrl} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex h-full items-center justify-center text-paper/35">
+            <Folder className="h-12 w-12" strokeWidth={1.3} />
+          </div>
+        )}
+        <div className="absolute right-3 top-3 flex gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+          <button
+            type="button"
+            title="Rename project"
+            onClick={(e) => {
+              e.stopPropagation();
+              setRenamingProject(p.id);
+            }}
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink-800/90 text-paper hover:text-coral-500"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            title="Delete project (videos are kept)"
+            onClick={(e) => {
+              e.stopPropagation();
+              void deleteProject(p.id);
+            }}
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink-800/90 text-paper hover:text-red-600"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+      <div className="px-4 py-3">
+        {renamingProject === p.id ? (
+          <input
+            autoFocus
+            defaultValue={p.name}
+            maxLength={80}
+            onClick={(e) => e.stopPropagation()}
+            onBlur={(e) => void renameProject(p.id, e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") setRenamingProject(null);
+            }}
+            className="w-full rounded-lg border border-coral-400 bg-ink-700 px-2 py-1 text-[15px] font-semibold text-paper focus:outline-none"
+          />
+        ) : (
+          <p className="truncate text-[15px] font-semibold text-paper">{p.name}</p>
+        )}
+        <p className="mt-0.5 text-xs text-paper/60">
+          {p.videoCount} video{p.videoCount === 1 ? "" : "s"} · {new Date(p.updatedAt).toLocaleDateString()}
+        </p>
+      </div>
+    </div>
+  );
+
+  const renderProjects = () => (
+    <div>
+      <h2 className="mb-5 font-display text-2xl font-bold text-paper">Projects</h2>
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => void createProject(true)}
+          className="flex aspect-video flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-ink-500 bg-ink-800 text-paper transition-colors hover:border-coral-400 hover:text-coral-500 sm:aspect-auto sm:min-h-[220px]"
+        >
+          <FolderPlus className="h-10 w-10" strokeWidth={1.5} />
+          <span className="text-base font-medium">New project</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openProject(null)}
+          className="flex aspect-video flex-col items-center justify-center gap-2 rounded-2xl border border-ink-600 bg-ink-800 text-paper shadow-card transition-colors hover:border-coral-400 sm:aspect-auto sm:min-h-[220px]"
+        >
+          <LayoutGrid className="h-10 w-10 text-coral-400" strokeWidth={1.5} />
+          <span className="text-base font-semibold">All media</span>
+          <span className="text-xs text-paper/60">Every video, in a project or not</span>
+        </button>
+        {projectsLoading && !studioProjects.length
+          ? [0, 1].map((i) => <div key={i} className="min-h-[220px] animate-pulse rounded-2xl bg-ink-600/60" />)
+          : studioProjects.map(projectCard)}
+      </div>
+    </div>
+  );
+
+  const projectBar = currentProject && view !== "projects" && (
+    <div className="mb-5 flex items-center gap-2 text-paper">
+      <button
+        type="button"
+        onClick={() => {
+          setCurrentProjectId(null);
+          setView("projects");
+        }}
+        className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-sm font-medium text-paper/70 hover:bg-ink-600/60 hover:text-paper"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        Projects
+      </button>
+      <span className="text-paper/40">/</span>
+      {renamingProject === currentProject.id ? (
+        <input
+          autoFocus
+          defaultValue={currentProject.name}
+          maxLength={80}
+          onBlur={(e) => void renameProject(currentProject.id, e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+            if (e.key === "Escape") setRenamingProject(null);
+          }}
+          className="rounded-lg border border-coral-400 bg-ink-700 px-2 py-1 font-display text-xl font-bold text-paper focus:outline-none"
+        />
+      ) : (
+        <button
+          type="button"
+          title="Rename project"
+          onClick={() => setRenamingProject(currentProject.id)}
+          className="group flex items-center gap-2 rounded-xl px-2 py-1 font-display text-xl font-bold hover:bg-ink-600/60"
+        >
+          <span className="max-w-[420px] truncate">{currentProject.name}</span>
+          <Pencil className="h-4 w-4 text-paper/40 group-hover:text-coral-500" />
+        </button>
+      )}
+    </div>
+  );
+
   const renderMain = () => {
+    if (view === "projects") return renderProjects();
     if (view === "characters" || view === "uploads") {
       return (
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 xl:grid-cols-4">
@@ -844,11 +1095,15 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           </div>
         );
       }
-      if (!busy && mediaForView.length === 0) {
+      if (!showGenerating && mediaForView.length === 0) {
         return emptyState(
           Wand2,
-          q ? "No media matches your search" : "Nothing created yet",
-          q ? "Try a different word." : "Describe a shot in the box below and your first AI video will appear here."
+          q ? "No media matches your search" : currentProject ? "This project is empty" : "Nothing created yet",
+          q
+            ? "Try a different word."
+            : currentProject
+              ? "Describe a shot in the box below: the video is saved in this project."
+              : "Describe a shot in the box below and your first AI video will appear here."
         );
       }
       return (
@@ -882,6 +1137,9 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           hasFrame={Boolean(tileMenu.project.thumbnailUrl)}
           onAction={(a) => void onTileAction(tileMenu.project, a)}
           onClose={() => setTileMenu(null)}
+          projects={studioProjects}
+          currentProjectId={tileMenu.project.studioProjectId ?? null}
+          onMove={(target) => void moveVideo(tileMenu.project, target)}
         />
       )}
       {toast && (
@@ -1021,6 +1279,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
               </button>
             </div>
           )}
+          {projectBar}
           {renderMain()}
         </main>
 
@@ -1028,7 +1287,8 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
           AI can make mistakes, so double check it
         </p>
 
-        {/* Composer */}
+        {/* Composer (not on the projects page: videos are made inside a project or All media) */}
+        {view !== "projects" && (
         <form
           onSubmit={(e) => {
             if (!canGenerate) {
@@ -1325,6 +1585,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
             </div>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
