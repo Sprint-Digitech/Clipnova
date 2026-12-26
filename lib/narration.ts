@@ -73,6 +73,8 @@ export function extractVoiceover(brief: string): string | null {
 /** Sentences that would make LTX draw fake UI, read text aloud or refer to other clips. */
 const NOT_FOR_LTX =
   /screenshot|\bscreen\b|interface|\bUI\b|dashboard|\blabels?\b|buttons?|previous clip|next clip|final frame|first frame|starting reference|continuation|^continue\b|restart the scene|new opening|voice[\s-]?over|narrat|dialogue|subtitle|caption|watermark|readable|menu path|bolna hai|kaunsi/i;
+/** Leftovers of a pasted timeline table: frame file names, generation numbers, speeds, timecodes. */
+const TABLE_JUNK = /\b(?:FIRST|LAST)\s*:|\.png|\.jpe?g|\bgen(?:eration)?s?\s*\d|\d(?:\.\s?\d)?x speed|\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}|\billustration\s*(?:\([^)]*\))?\s*:|\btimeline\b|^master prompt\b/i;
 const SECTION_HEADING = /^[A-Z][A-Z &/–-]{3,}:?$/;
 
 /**
@@ -119,6 +121,10 @@ export function visualPromptForLtx(brief: string, voiceover: string | null): str
     .replace(/maintain (?:exactly )?the same (?:visual )?style as the previous clip\s*:?/gi, "Visual style:")
     .replace(/\s+(?:as|from|of) the (?:previous|next|last) clip/gi, "");
   if (voiceover) text = text.split(voiceover).join(" ").replace(/["“]\s*["”]/g, " ");
+  // Scenes written in a timeline table ("Illustration (hook): ...") before the table is dropped
+  const illustrations = [...text.matchAll(/\billustration\s*(?:\([^)]*\))?\s*:\s*([^\t\n]+?)(?=\s*\d{1,2}:\d{2}\s*[–—-]|\t|\n|$)/gi)]
+    .map((m) => m[1].trim())
+    .filter((t) => t.length > 15);
   const section = animationSection(text);
   if (section) text = section.replace(/\b(?:of|on|across) the screen\b/gi, (m) => m.replace(/screen/i, "frame"));
   text = text.replace(/\b(?:voice[\s-]?over|narration)\s*[:=–-]\s*/gi, " ");
@@ -132,12 +138,20 @@ export function visualPromptForLtx(brief: string, voiceover: string | null): str
       .map((s) => stripNoTextPhrases(s.trim()))
       // a sentence that is only a list of "no ..." gives LTX nothing to draw
       .filter((s) => s.length > 2 && !/^[,;\s]*(?:no|avoid|do not|don't)\b[^.]*$/i.test(s.replace(/[.!]$/, "")) || false)
-      .filter((s) => (section ? true : !NOT_FOR_LTX.test(s)) && !/^master continuity prompt/i.test(s));
+      .filter((s) => (section ? true : !NOT_FOR_LTX.test(s)) && !TABLE_JUNK.test(s) && !/(?:FIRST|LAST):|png\b/.test(s) && (s.match(/[A-Za-z]{3,}/g)?.length || 0) >= 3 && !/^master continuity prompt/i.test(s));
     if (sentences.length) kept.push(sentences.join(" "));
   }
-  const visual = kept.join("\n\n").trim() || stripNoTextPhrases(brief);
+  let visual = kept.join("\n\n").trim() || stripNoTextPhrases(brief);
+  if (illustrations.length && !section) visual += `\n\nScene: ${illustrations.join(" Then ")}`;
+  // Very long briefs: cut at the end of a sentence so the closing line below always fits
+  const room = 3880;
+  if (visual.length > room) {
+    const cut = visual.slice(0, room);
+    const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
+    visual = end > room * 0.6 ? cut.slice(0, end + 1) : cut;
+  }
   // Say what we want, not what we don't: words like "speech" and "music" make LTX draw singers and talkers.
-  return `${visual}\n\nClean animation without any written words. Quiet ambient sound.`.slice(0, 4000);
+  return `${visual}\n\nClean animation without any written words. Quiet ambient sound.`;
 }
 
 async function duration(file: string): Promise<number> {

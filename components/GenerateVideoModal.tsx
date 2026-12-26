@@ -57,6 +57,8 @@ interface MediaProject {
 type View = "all" | "images" | "videos" | "characters" | "scenes" | "uploads" | "library" | "tools" | "trash";
 
 const DURATIONS = [4, 6, 8, 10, 15, 30]; // 30 s is made in parts, joined on the server
+/** Long briefs are fine: the GPU path plans/condenses them; the server checks the same limit. */
+const MAX_PROMPT_CHARS = 20000;
 const MODEL_NAME = { gemini: "Omni 1.2 Flash", gpu: "LTX-2.5 (free GPU)" } as const;
 /** Gemini Omni 1.2 Flash, US$ per second of video (720p is Google's price; 360p/1080p as reported). */
 const COST_PER_SEC = { "360p": 0.023, "720p": 0.07, "1080p": 0.104 } as const;
@@ -539,6 +541,9 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
 
   function onPaste(e: React.ClipboardEvent) {
     const files = Array.from(e.clipboardData.files || []);
+    // Word / Google Docs also put a picture of the copied text on the clipboard: when there is
+    // text, paste the text (the prompt) and ignore that picture. Only a real image paste adds files.
+    if (e.clipboardData.getData("text/plain").trim()) return;
     if (files.some((f) => f.type.startsWith("image/"))) {
       e.preventDefault();
       void addFiles(files);
@@ -1268,7 +1273,7 @@ export default function GenerateVideoModal({ open, onClose, onGenerated }: Props
                 }}
                 disabled={busy}
                 rows={1}
-                maxLength={4000}
+                maxLength={MAX_PROMPT_CHARS}
                 placeholder="What do you want to create?"
                 className={`resize-none bg-transparent text-[17px] text-paper placeholder-paper/45 focus:outline-none ${
                   expanded ? "order-first mb-1 w-full basis-full px-2 pt-1 leading-relaxed" : "min-w-0 flex-1 py-1.5"

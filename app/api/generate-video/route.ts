@@ -44,8 +44,8 @@ export async function POST(req: NextRequest) {
   if (prompt.length < 5) {
     return NextResponse.json({ error: "Describe the video you want (at least a few words)." }, { status: 400 });
   }
-  if (prompt.length > 4000) {
-    return NextResponse.json({ error: "The prompt is too long (4000 characters max)." }, { status: 400 });
+  if (prompt.length > 20000) {
+    return NextResponse.json({ error: "The prompt is too long (20000 characters max)." }, { status: 400 });
   }
 
   const aspectRatio = body.aspectRatio === "16:9" ? "16:9" : "9:16";

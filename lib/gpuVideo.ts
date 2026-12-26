@@ -73,7 +73,9 @@ export async function generateOnGpu(
   signal: AbortSignal,
   onProgress: (percent: number, note?: string) => void
 ): Promise<Buffer> {
-  const prompt = options.negativePrompt ? `${options.prompt}\n\nAvoid: ${options.negativePrompt}` : options.prompt;
+  // The worker takes up to 4000 characters: keep the "Avoid" part and shorten the prompt if needed
+  const avoid = options.negativePrompt ? `\n\nAvoid: ${options.negativePrompt}`.slice(0, 1000) : "";
+  const prompt = options.prompt.slice(0, 4000 - avoid.length) + avoid;
   const created = await call("POST", "/jobs", {
     prompt,
     durationSeconds: options.durationSeconds,
