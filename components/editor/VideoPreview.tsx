@@ -3,6 +3,7 @@
 import { useRef, useEffect, useState, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore } from "@/stores/useEditorStore";
+import { captionEditText, applyCaptionEdit } from "@/lib/captionEdit";
 import { uploadVideoInChunks } from "@/lib/uploadClient";
 import { Play, Pause, Volume2, VolumeX, UploadCloud, X, Maximize2 } from "lucide-react";
 import {
@@ -56,7 +57,7 @@ export default function VideoPreview() {
   }, []);
 
   const {
-    projectId, projectTitle, videoUrl, videoWidth, videoHeight, duration, currentTime, setCurrentTime, isPlaying, setIsPlaying, isPreviewMode, setIsPreviewMode, segments, activeSegmentId, activeWordId, style, hook, audio, updateStyle, updateSegmentStyle, saveToServer, video, videoTool, audioFx, updateVideo,
+    projectId, projectTitle, videoUrl, videoWidth, videoHeight, duration, currentTime, setCurrentTime, isPlaying, setIsPlaying, isPreviewMode, setIsPreviewMode, segments, activeSegmentId, activeWordId, style, hook, audio, updateStyle, updateSegmentStyle, setSegments, saveToServer, video, videoTool, audioFx, updateVideo,
   } = useEditorStore(
     useShallow((s) => ({
       projectId: s.projectId,
@@ -79,6 +80,7 @@ export default function VideoPreview() {
       audio: s.audio,
       updateStyle: s.updateStyle,
       updateSegmentStyle: s.updateSegmentStyle,
+      setSegments: s.setSegments,
       saveToServer: s.saveToServer,
       video: s.video,
       videoTool: s.videoTool,
@@ -89,6 +91,9 @@ export default function VideoPreview() {
 
   const [isMuted, setIsMuted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  // Editing a caption's text right on the video (double-click); Enter starts a new line there
+  const [editingCaption, setEditingCaption] = useState<{ segmentId: string; text: string } | null>(null);
+  const captionEditDone = useRef(false); // set once the edit is saved or cancelled (blur can follow Esc)
   const [isResizing, setIsResizing] = useState(false);
   const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
   const [isUploading, setIsUploading] = useState(false);
@@ -359,8 +364,30 @@ export default function VideoPreview() {
 
   // Drag to place a caption. It moves only the caption on screen, so each line of text can sit
   // in its own spot for its own time (left, right, top...). Shift+drag moves every caption.
-  const handleMouseDownCaption = (e: React.MouseEvent) => {
+  const startCaptionEdit = (e: React.MouseEvent) => {
     if (!canEditCaption || !activeSegment) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setIsPlaying(false);
+    captionEditDone.current = false;
+    setEditingCaption({ segmentId: activeSegment.id, text: captionEditText(activeSegment) });
+  };
+
+  const commitCaptionEdit = () => {
+    const edit = editingCaption;
+    if (captionEditDone.current || !edit) return;
+    captionEditDone.current = true;
+    setEditingCaption(null);
+    const all = useEditorStore.getState().segments;
+    const seg = all.find((x) => x.id === edit.segmentId);
+    const next = seg && applyCaptionEdit(seg, edit.text);
+    if (!next) return;
+    setSegments(all.map((x) => (x.id === next.id ? next : x)));
+    saveToServer();
+  };
+
+  const handleMouseDownCaption = (e: React.MouseEvent) => {
+    if (!canEditCaption || !activeSegment || editingCaption) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(true);
@@ -657,7 +684,12 @@ export default function VideoPreview() {
           {activeSegment && visibleWords.length > 0 && px > 0 && !isCropping && (
             <div
               onMouseDown={handleMouseDownCaption}
-              title={canEditCaption ? "Drag: move this caption · Shift+drag: move all captions" : undefined}
+              onDoubleClick={startCaptionEdit}
+              title={
+                canEditCaption && !editingCaption
+                  ? "Double-click: edit text · Drag: move this caption · Shift+drag: move all captions"
+                  : undefined
+              }
               className={`group absolute z-20 ${
                 !canEditCaption
                   ? "pointer-events-none"
@@ -673,6 +705,43 @@ export default function VideoPreview() {
                 maxWidth: `${100 - 2 * CAPTION_MARGIN_PCT}%`,
               }}
             >
+              {editingCaption && editingCaption.segmentId === activeSegment.id ? (
+                <div className="flex flex-col items-center gap-1">
+                  <textarea
+                    autoFocus
+                    value={editingCaption.text}
+                    onChange={(e) => setEditingCaption({ ...editingCaption, text: e.target.value })}
+                    onBlur={commitCaptionEdit}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Escape") {
+                        captionEditDone.current = true;
+                        setEditingCaption(null);
+                      }
+                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.blur();
+                    }}
+                    rows={Math.max(1, editingCaption.text.split("\n").length)}
+                    spellCheck={false}
+                    className="resize-none rounded-lg bg-black/55 text-center outline-none ring-2 ring-coral-400"
+                    style={{
+                      fontFamily: effectiveStyle.fontFamily,
+                      fontWeight: captionFontWeight(effectiveStyle.fontFamily),
+                      fontSize: `${fontPx * px}px`,
+                      lineHeight: 1.2,
+                      color: effectiveStyle.textColor,
+                      width: `${Math.max(4, ...editingCaption.text.split("\n").map((l) => l.length)) + 2}ch`,
+                      maxWidth: "100%",
+                      padding: `${4 * px}px ${8 * px}px`,
+                    }}
+                  />
+                  <span className="rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white">
+                    Enter: new line · Ctrl+Enter or click outside: save · Esc: cancel
+                  </span>
+                </div>
+              ) : (
               <div
                 className="text-center"
                 style={{
@@ -695,7 +764,7 @@ export default function VideoPreview() {
                 >
                   {visibleWords.map((w, wIdx) => (
                     <span key={w.id}>
-                      {wIdx > 0 && " "}
+                      {wIdx > 0 && (visibleWords[wIdx - 1].lineBreak ? <br /> : " ")}
                       <span
                         style={{
                           color: activeWordId === w.id ? effectiveStyle.highlightColor : effectiveStyle.textColor,
@@ -710,9 +779,10 @@ export default function VideoPreview() {
                   ))}
                 </span>
               </div>
+              )}
 
               {/* Corner Scale/Resize Handle */}
-              {canEditCaption && (
+              {canEditCaption && !editingCaption && (
                 <div
                   onMouseDown={handleMouseDownResize}
                   title="Drag to resize captions"

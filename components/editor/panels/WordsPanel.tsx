@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useEditorStore, CaptionSegment, Word } from "@/stores/useEditorStore";
-import { Sparkles, ArrowDown, Volume2, AlertCircle, SpellCheck, Loader2 } from "lucide-react";
+import { Sparkles, ArrowDown, Volume2, AlertCircle, SpellCheck, Loader2, Languages } from "lucide-react";
 
 export default function WordsPanel() {
   const {
@@ -70,6 +70,51 @@ export default function WordsPanel() {
       setSpelling({ busy: false, note: changed ? `Fixed ${changed} word${changed > 1 ? "s" : ""}` : "No spelling mistakes found" });
     } catch (err: any) {
       setSpelling({ busy: false, note: err.message || "Spelling fix failed" });
+    }
+  };
+
+  // Hinglish captions (English letters) -> Hindi in Devanagari, word for word (Ctrl+Z undoes it)
+  const [hindi, setHindi] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  const hasLatinWords = segments.some((s) => s.words.some((w) => /[A-Za-z]/.test(w.word)));
+  const handleToHindi = async () => {
+    if (hindi.busy || !projectId) return;
+    setHindi({ busy: true, note: null });
+    try {
+      const res = await fetch(`/api/projects/${projectId}/captions/to-hindi`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ segments: segments.map((s) => ({ id: s.id, words: s.words.map((w) => ({ word: w.word })) })) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Hindi conversion failed");
+      const byId = new Map<string, string[]>((data.segments || []).map((s: any) => [s.id, s.words]));
+      let changed = 0;
+      const current = useEditorStore.getState().segments;
+      const next = current.map((seg) => {
+        const out = byId.get(seg.id);
+        if (!out || out.length !== seg.words.length) return seg;
+        const words = seg.words.map((w, i) => {
+          if (typeof out[i] !== "string" || !out[i] || out[i] === w.word) return w;
+          changed++;
+          return { ...w, word: out[i] };
+        });
+        return { ...seg, words, text: words.map((w) => w.word).join(" ") };
+      });
+      if (changed) {
+        setSegments(next);
+        saveToServer();
+      }
+      const failed = Number(data.failed) || 0;
+      setHindi({
+        busy: false,
+        note: changed
+          ? `Converted ${changed} word${changed > 1 ? "s" : ""} to हिंदी${failed ? ` (${failed} line${failed > 1 ? "s" : ""} unchanged, try again)` : ""}. Tip: the Hind font shows Hindi best.`
+          : failed
+            ? "Could not convert right now. Please try again."
+            : "Captions are already in हिंदी",
+      });
+    } catch (err: any) {
+      setHindi({ busy: false, note: err.message || "Hindi conversion failed" });
     }
   };
   const targetPerLine = style.wordsPerLine || 4;
@@ -152,6 +197,18 @@ export default function WordsPanel() {
           </div>
         </div>
         {spelling.note && <p className="mt-1.5 text-[11px] text-paper/75">{spelling.note}</p>}
+        {segments.length > 0 && hasLatinWords && (
+          <button
+            onClick={handleToHindi}
+            disabled={hindi.busy}
+            title="Write these captions in Hindi letters (Devanagari). Timings stay the same, Ctrl+Z to undo."
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-coral-400/50 bg-coral-400/10 py-1.5 text-[12px] font-semibold text-coral-500 transition-colors hover:bg-coral-400/20 disabled:opacity-60"
+          >
+            {hindi.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Languages className="h-3.5 w-3.5" />}
+            {hindi.busy ? "Converting..." : "Convert to हिंदी (अ आ इ)"}
+          </button>
+        )}
+        {hindi.note && <p className="mt-1.5 text-[11px] text-paper/75">{hindi.note}</p>}
       </div>
 
       {/* Segments List */}

@@ -22,6 +22,85 @@ interface StylePreset {
 }
 
 const PRESETS: StylePreset[] = [
+  // Two-colour combos (black/white, red/white, red/black), each both ways round
+  {
+    id: "black_white",
+    name: "Black & White",
+    fontFamily: "Poppins", // has Hindi (Devanagari) letters too
+    textColor: "#FFFFFF",
+    highlightColor: "#FFFFFF", // two colours only; the active word colour can be changed in Adjust
+    outlineColor: "#000000",
+    outlineWidth: 8,
+    bgBoxOpacity: 0,
+    textCase: "uppercase",
+    description: "White text with a bold black outline. Works for Hindi too.",
+    previewBg: "from-ink-600/60 to-[#0E1F1D]",
+  },
+  {
+    id: "white_black",
+    name: "White & Black",
+    fontFamily: "Poppins", // has Hindi (Devanagari) letters too
+    textColor: "#000000",
+    highlightColor: "#000000", // two colours only; the active word colour can be changed in Adjust
+    outlineColor: "#FFFFFF",
+    outlineWidth: 8,
+    bgBoxOpacity: 0,
+    textCase: "uppercase",
+    description: "Black text with a bold white outline. Works for Hindi too.",
+    previewBg: "from-ink-500/60 to-[#0E1F1D]",
+  },
+  {
+    id: "red_white",
+    name: "Red & White",
+    fontFamily: "Poppins", // has Hindi (Devanagari) letters too
+    textColor: "#FFFFFF",
+    highlightColor: "#FFFFFF", // two colours only; the active word colour can be changed in Adjust
+    outlineColor: "#DC2626",
+    outlineWidth: 8,
+    bgBoxOpacity: 0,
+    textCase: "uppercase",
+    description: "White text with a bold red outline. Works for Hindi too.",
+    previewBg: "from-red-900/50 to-[#0E1F1D]",
+  },
+  {
+    id: "white_red",
+    name: "White & Red",
+    fontFamily: "Poppins", // has Hindi (Devanagari) letters too
+    textColor: "#DC2626",
+    highlightColor: "#DC2626", // two colours only; the active word colour can be changed in Adjust
+    outlineColor: "#FFFFFF",
+    outlineWidth: 8,
+    bgBoxOpacity: 0,
+    textCase: "uppercase",
+    description: "Red text with a bold white outline. Works for Hindi too.",
+    previewBg: "from-red-950/50 to-[#0E1F1D]",
+  },
+  {
+    id: "red_black",
+    name: "Red & Black",
+    fontFamily: "Poppins", // has Hindi (Devanagari) letters too
+    textColor: "#DC2626",
+    highlightColor: "#DC2626", // two colours only; the active word colour can be changed in Adjust
+    outlineColor: "#000000",
+    outlineWidth: 8,
+    bgBoxOpacity: 0,
+    textCase: "uppercase",
+    description: "Red text with a bold black outline. Works for Hindi too.",
+    previewBg: "from-red-900/40 to-[#0E1F1D]",
+  },
+  {
+    id: "black_red",
+    name: "Black & Red",
+    fontFamily: "Poppins", // has Hindi (Devanagari) letters too
+    textColor: "#000000",
+    highlightColor: "#000000", // two colours only; the active word colour can be changed in Adjust
+    outlineColor: "#DC2626",
+    outlineWidth: 8,
+    bgBoxOpacity: 0,
+    textCase: "uppercase",
+    description: "Black text with a bold red outline. Works for Hindi too.",
+    previewBg: "from-red-950/60 to-[#0E1F1D]",
+  },
   {
     id: "editorial_depth",
     name: "Editorial Depth",

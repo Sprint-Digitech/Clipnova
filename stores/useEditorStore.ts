@@ -10,6 +10,8 @@ export interface Word {
   end: number;
   probability?: number;
   enabled?: boolean;
+  /** Start a new line after this word (set by editing the caption on the video) */
+  lineBreak?: boolean;
 }
 
 export interface CaptionSegment {

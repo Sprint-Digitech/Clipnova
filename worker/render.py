@@ -252,7 +252,7 @@ def build_caption_events(segments, base_style, frame_w, frame_h, timing):
                     parts.append(f"{{\\1c{hi_col}}}{txt}{{\\1c{text_col}}}")
                 else:
                     parts.append(txt)
-            line = " ".join(parts)
+            line = join_words(parts, words)
             events.append((1, start_cs, end_cs, "Caption", header + line))
 
             if box_opacity > 0:
@@ -262,9 +262,19 @@ def build_caption_events(segments, base_style, frame_w, frame_h, timing):
                     f"\\bord{BOX_PADDING * unit:.1f}\\shad0\\1a&HFF&"
                     f"\\3c{ass_color(style.get('bgBoxColor'), '#000000')}\\3a{ass_alpha(box_opacity)}}}"
                 )
-                events.append((0, start_cs, end_cs, "CaptionBox", box_header + " ".join(display)))
+                events.append((0, start_cs, end_cs, "CaptionBox", box_header + join_words(display, words)))
 
     return events
+
+
+def join_words(parts, words):
+    """Words joined by spaces, with a new line (\\N) after a word marked lineBreak (as in the preview)."""
+    out = []
+    for i, txt in enumerate(parts):
+        out.append(txt)
+        if i < len(parts) - 1:
+            out.append("\\N" if words[i].get("lineBreak") else " ")
+    return "".join(out)
 
 
 def build_hook_event(hook, frame_w, frame_h):

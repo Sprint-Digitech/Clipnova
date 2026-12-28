@@ -54,13 +54,13 @@ function lastText(data: any): string {
   return "";
 }
 
-async function correctLines(apiKey: string, lines: string[][], language: string | undefined, romanHindi: boolean) {
+async function askModel(apiKey: string, prompt: string, lines: string[][]) {
   const res = await fetch(INTERACTIONS_URL, {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: MODEL,
-      input: [{ type: "text", text: instructions(language, romanHindi) + JSON.stringify(lines) }],
+      input: [{ type: "text", text: prompt + JSON.stringify(lines) }],
     }),
     signal: AbortSignal.timeout(90_000),
   });
@@ -72,31 +72,30 @@ async function correctLines(apiKey: string, lines: string[][], language: string 
   return Array.isArray(out.lines) ? (out.lines as unknown[]) : [];
 }
 
-/** Returns the segments with corrected word spellings (same words, same timings). */
-export async function fixCaptionSpelling<T extends SpellSegment>(
-  segments: T[],
-  opts: { language?: string; romanHindi?: boolean } = {}
-): Promise<T[]> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || !segments.length || process.env.CAPTION_SPELLCHECK === "off") return segments;
-  const romanHindi = !!opts.romanHindi;
+/**
+ * Sends the captions' words to the model with `prompt` and takes back one word for each word.
+ * Lines that do not come back word for word keep their text; timings never change.
+ */
+async function rewriteWords<T extends SpellSegment>(apiKey: string, segments: T[], prompt: string, label: string) {
   const result = segments.map((s) => ({ ...s, words: (s.words || []).map((w) => ({ ...w })) }));
   let changed = 0;
+  let failed = 0;
   for (let from = 0; from < result.length; from += LINES_PER_CALL) {
     const chunk = result.slice(from, from + LINES_PER_CALL);
     const lines = chunk.map((s) => s.words!.map((w) => String(w.word ?? "").trim()));
     let fixed: unknown[];
     try {
-      fixed = await correctLines(apiKey, lines, opts.language, romanHindi);
+      fixed = await askModel(apiKey, prompt, lines);
     } catch (err: any) {
-      console.warn(`[CAPTIONS] spelling fix skipped for lines ${from + 1}-${from + chunk.length}: ${err?.message || err}`);
+      failed += chunk.length;
+      console.warn(`[CAPTIONS] ${label} skipped for lines ${from + 1}-${from + chunk.length}: ${err?.message || err}`);
       continue;
     }
     chunk.forEach((seg, i) => {
       const line = fixed[i];
-      if (!Array.isArray(line) || line.length !== lines[i].length) return; // not word for word: keep it
+      if (!Array.isArray(line) || line.length !== lines[i].length) return void failed++; // not word for word: keep it
       const ok = line.every((w) => typeof w === "string" && w.trim() && !/\s/.test(w.trim()) && w.trim().length <= 40);
-      if (!ok) return;
+      if (!ok) return void failed++;
       line.forEach((w, k) => {
         const word = (w as string).trim();
         if (word !== lines[i][k]) {
@@ -107,6 +106,37 @@ export async function fixCaptionSpelling<T extends SpellSegment>(
       seg.text = seg.words!.map((w) => w.word).join(" ");
     });
   }
-  if (changed) console.log(`[CAPTIONS] spelling fixed in ${changed} word(s) with ${MODEL}`);
-  return result;
+  if (changed) console.log(`[CAPTIONS] ${label}: ${changed} word(s) changed with ${MODEL}`);
+  return { segments: result, changed, failed };
+}
+
+/** Returns the segments with corrected word spellings (same words, same timings). */
+export async function fixCaptionSpelling<T extends SpellSegment>(
+  segments: T[],
+  opts: { language?: string; romanHindi?: boolean } = {}
+): Promise<T[]> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !segments.length || process.env.CAPTION_SPELLCHECK === "off") return segments;
+  const { segments: out } = await rewriteWords(apiKey, segments, instructions(opts.language, !!opts.romanHindi), "spelling fix");
+  return out;
+}
+
+const TO_HINDI = `You convert video captions into Hindi written in Devanagari (हिंदी वर्णमाला).
+The captions are Hindi / Hinglish speech written in English letters (for example "sarve bhi tu", "jivan bhi tu", "main kuchh nahi bhagvaan").
+Rules:
+- Write every word in Devanagari with correct standard Hindi spelling: right matras (ि ी ु ू े ै ो ौ), halant (्), nukta (ज़ फ़), anusvara and chandrabindu (ं ँ). Examples: sarve → सर्वे, jivan → जीवन, mrity / mrityu → मृत्यु, daata → दाता, bhagvaan → भगवान, kuchh → कुछ, nahi → नहीं, hai → है, main → मैं, mein → में, zaroori → ज़रूरी.
+- English words spoken in Hindi are written in Devanagari the way Hindi writers usually spell them (salary → सैलरी, payroll → पेरोल, attendance → अटेंडेंस).
+- Words already in Devanagari: keep them, only fixing their spelling. Numbers stay as they are.
+- Keep punctuation attached to a word where it was (a full stop may become ।).
+- Do not translate meaning, rephrase, reorder, add or remove words: return exactly one output word for every input word, in the same order.
+Answer with JSON only, no markdown: {"lines": [["शब्द", "शब्द", ...], ...]} with one array per input line.
+
+INPUT LINES (one per row, as a JSON array of word arrays):
+`;
+
+/** Captions in English letters (Hinglish) turned into Hindi in Devanagari, word for word (same timings). */
+export async function convertCaptionsToHindi<T extends SpellSegment>(segments: T[]) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("Hindi conversion is not set up on this server (GEMINI_API_KEY is missing).");
+  return rewriteWords(apiKey, segments, TO_HINDI, "Hindi conversion");
 }
